@@ -445,3 +445,7 @@ input.rb:checked::after{content:"";width:7px;height:7px;border-radius:50%;backgr
 .lv-shot{aspect-ratio:9/16;max-height:340px;width:100%;background:#0f1222;display:flex;align-items:center;justify-content:center;overflow:hidden}
 .lv-shot img{width:100%;height:100%;object-fit:contain}
 .lv-meta{display:flex;gap:8px;align-items:center;padding:8px 10px}
+/* Modal selalu muat di area layar yang terlihat (HP mode desktop / perbesaran jari) */
+.modal-back{inset:auto;left:var(--vv-l,0px);top:var(--vv-t,0px);width:var(--vv-w,100vw);height:var(--vv-h,100vh);height:var(--vv-h,100dvh);box-sizing:border-box}
+.modal{max-height:calc(var(--vv-h,100vh) - 32px);max-height:calc(var(--vv-h,100dvh) - 32px)}
+.modal-foot{position:sticky;bottom:0;background:var(--surface);flex:none}

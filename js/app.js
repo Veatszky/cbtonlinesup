@@ -1336,6 +1336,12 @@ let pendingSoft = false, bootTimer = null;
 
 document.addEventListener('submit', e => { const f = e.target.closest('[data-form]'); if (f) { e.preventDefault(); SUB[f.dataset.form] && SUB[f.dataset.form](f, e); } });
 
+/* ---------- Area layar yang terlihat (visualViewport) agar modal tidak terpotong di HP ---------- */
+(function () {
+  const vv = window.visualViewport; if (!vv) return;
+  const fit = () => { const r = document.documentElement.style; r.setProperty('--vv-l', vv.offsetLeft + 'px'); r.setProperty('--vv-t', vv.offsetTop + 'px'); r.setProperty('--vv-w', vv.width + 'px'); r.setProperty('--vv-h', vv.height + 'px'); };
+  vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); window.addEventListener('orientationchange', fit); fit();
+})();
 /* ---------- Tema ---------- */
 function initTheme() {
   let t = store.get('theme');
