@@ -1473,7 +1473,7 @@ function apiDetailHasil(token, hasilId) {
     readTable_('Soal').forEach(function (s) { bank[s.id] = s; });
     const items = Object.keys(esai).map(function (sid) {
       const s = bank[sid] || {};
-      return { soalId: sid, teks: s.teks || '(soal dihapus)', pedoman: s.kunci || '', bobot: s.bobot || 1, jawaban: esai[sid], nilai: nilai[sid] === undefined ? null : nilai[sid] };
+      return { soalId: sid, teks: s.teks || '(soal dihapus)', pedoman: s.kunci || '', gambar: s.gambar || '', bobot: s.bobot || 1, jawaban: esai[sid], nilai: nilai[sid] === undefined ? null : nilai[sid] };
     });
     return { id: h.id, skor: h.skor, poinPG: h.poinPG, poinEsai: h.poinEsai, poinMaks: h.poinMaks, items: items };
   });
