@@ -437,3 +437,5 @@ input.rb:checked::after{content:"";width:7px;height:7px;border-radius:50%;backgr
 .log-card .pill{white-space:normal;max-width:100%;min-width:0;border-radius:12px;line-height:1.35;padding:3px 10px;text-align:left;overflow-wrap:anywhere}
 .log-card b,.log-card .small{overflow-wrap:anywhere;word-break:break-word}
 .is-busy{opacity:.55;pointer-events:none}
+.qnav-row .qn{width:36px;height:36px;border-radius:10px;border:1px solid var(--line,rgba(128,128,160,.3));background:transparent;color:inherit;font-weight:600;font-size:13px;cursor:pointer}
+.qnav-row .qn.cur{background:var(--pri,#7c5cff);color:#fff;border-color:transparent}

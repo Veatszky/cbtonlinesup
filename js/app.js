@@ -1865,7 +1865,7 @@ ROUTES.monitor = {
     const A = can('admin', 'guru');
     return '<div class="mon-head"><div class="grow"><div class="crumb"><a href="javascript:void(0)" data-a="nav" data-r="ujian">Ujian</a>' + ic('right', 's14') + '<span>Pemantauan</span></div><div class="row g12 wrap"><span id="mon-state">' + statePill(ujianState(u)) + '</span><span class="muted small">' + esc(mapelName(u.mapelId)) + '</span></div><h1 class="mt8">' + esc(u.nama) + '</h1>' +
       '<div class="row g8 wrap mt12"><span class="tag gray">' + ic('users', 's14') + 'Kelas: ' + esc(csv(u.kelas).join(', ')) + '</span><span class="tag gray">' + ic('clock', 's14') + 'Durasi: ' + u.durasi + ' menit</span><span class="tag gray">' + ic('checks', 's14') + csv(u.soalIds).length + ' soal</span>' +
-      (can('kepsek') ? '' : '<span class="token-box row g8" style="font-size:15px;letter-spacing:.14em">TOKEN: <b id="mon-token">' + esc(u.token) + '</b><button class="btn-ic sm" data-a="copyToken" data-t="' + esc(u.token) + '" id="mon-copy" aria-label="Salin token">' + ic('copy', 's14') + '</button>' + (A ? '<button class="btn-ic sm" data-a="regenToken" data-id="' + u.id + '" aria-label="Buat token baru" title="Buat token baru">' + ic('refresh', 's14') + '</button>' : '') + '</span>') + '</div></div>' +
+      (can('kepsek') ? '' : '<span class="token-box row g8" style="font-size:15px;letter-spacing:.14em">TOKEN: <b id="mon-token">' + esc(u.token) + '</b><button class="btn-ic sm" data-a="copyToken" data-t="' + esc(u.token) + '" id="mon-copy" aria-label="Salin token">' + ic('copy', 's14') + '</button>' + (A ? '<button class="btn-ic sm" data-a="regenToken" data-id="' + u.id + '" aria-label="Buat token baru" title="Buat token baru">' + ic('refresh', 's14') + '</button>' : '') + (A ? '<button class="btn-ic sm" data-a="prevUjian" data-id="' + u.id + '" aria-label="Pratinjau soal" title="Pratinjau soal (tampilan layar siswa)">' + ic('eye', 's14') + '</button>' : '') + '</span>') + '</div></div>' +
       '<div class="col" style="align-items:flex-end;gap:10px"><div class="countdown">' + ic('timer', 's24') + '<div><div class="xs muted" id="cd-l">Sisa waktu ujian</div><b id="cd-v">--:--:--</b></div></div><div class="row g8"><span class="small muted row g8" id="mon-sync"><i class="dot" style="color:var(--ok)"></i>Menyambungkan…</span><button class="btn-ic sm" data-a="monRefresh" aria-label="Segarkan">' + ic('refresh', 's14') + '</button>' +
       (A ? '<button class="btn btn-outline btn-sm" data-a="expSoal" data-id="' + u.id + '">' + ic('download', 's16') + 'Unduh Soal</button>' : '') + (A ? '<button class="btn btn-outline btn-sm" data-a="editUjian" data-id="' + u.id + '">' + ic('pencil', 's16') + 'Ubah</button>' + (u.status === 'aktif' ? '<button class="btn btn-danger btn-sm" data-a="tutupUjian" data-id="' + u.id + '">' + ic('ban', 's16') + 'Tutup Ujian</button>' : '') : '') + '</div></div></div>' +
       '<div class="grid g4" id="mon-stats"></div>' +
@@ -1941,6 +1941,41 @@ function tickMon() {
 INP.monF = debounce(el => { UI.mon[el.dataset.f] = el.value; TBL.mon.key = JSON.stringify([UI.mon.q, UI.mon.kelas, UI.mon.st]); drawTable('mon'); }, 120);
 CHG.monF = el => { UI.mon[el.dataset.f] = el.value; TBL.mon.key = JSON.stringify([UI.mon.q, UI.mon.kelas, UI.mon.st]); drawTable('mon'); };
 ACT.monRefresh = () => pollMon(true);
+/* ---------- Pratinjau soal ujian (tampilan layar siswa + kunci jawaban) ---------- */
+const PV = { id: '', list: [], i: 0, key: true };
+function pvHtml() {
+  const n = PV.list.length, q = PV.list[PV.i], pg = q.jenis === 'PG';
+  const nav = PV.list.map((x, k) => '<button class="qn' + (k === PV.i ? ' cur' : '') + '" data-a="pvGo" data-i="' + k + '" aria-label="Soal ' + (k + 1) + '">' + (k + 1) + '</button>').join('');
+  const keyBox = PV.key ? (pg ? '<div class="callout ok mt12">' + ic('checkc') + '<div class="small"><b>Kunci jawaban: ' + esc(q.kunci || '(belum diisi)') + '</b></div></div>' : '<div class="callout mt12">' + ic('info') + '<div class="small"><b>Pedoman penilaian esai</b><div class="rich mt8">' + (rich(q.kunci) || '<span class="muted">belum diisi</span>') + '</div></div></div>') : '';
+  return '<div class="row between wrap g8" style="margin-bottom:12px"><span class="muted small">Tampilan seperti di layar siswa — ' + n + ' soal</span><label class="chk" style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" data-ch="pvKey"' + (PV.key ? ' checked' : '') + '> Tampilkan kunci jawaban</label></div>' +
+    '<div class="qnav-row row wrap g8" style="margin-bottom:14px">' + nav + '</div>' +
+    '<section class="qcard"><div class="q-meta"><span class="q-no">Soal No. ' + (PV.i + 1) + ' dari ' + n + '</span><span class="muted small">' + (pg ? 'Pilihan Ganda Tunggal' : 'Esai / Uraian') + '</span><span class="tag peach" style="margin-left:auto">' + ic('star', 's14') + 'Bobot ' + (q.bobot || 1) + '</span></div>' +
+    '<div class="q-text rich">' + (rich(q.teks) || '<span class="muted">(isi soal kosong)</span>') + '</div>' + (q.gambar ? '<div class="q-img"><img class="q-pic" src="' + esc(q.gambar) + '" alt="Gambar soal" referrerpolicy="no-referrer"></div>' : '') +
+    (pg ? '<div class="opts">' + LETTERS.filter(L => q['opsi' + L]).map(L => '<div class="opt' + (PV.key && q.kunci === L ? ' sel' : '') + '" style="cursor:default"><span class="let">' + L + '</span><div class="grow rich">' + rich(q['opsi' + L]) + '</div>' + (PV.key && q.kunci === L ? ic('checkc', 's24 okc') : '') + '</div>').join('') + '</div>' : '<textarea class="textarea" disabled rows="5" placeholder="Siswa mengetik jawaban esai di sini…"></textarea>') + keyBox + '</section>';
+}
+function pvPaint() {
+  const h = topModal(); if (!h || !PV.list.length) return;
+  h.set(pvHtml()); upgradeMath && upgradeMath();
+  const f = $('#pv-prev'); if (f) { f.disabled = PV.i === 0; $('#pv-next').disabled = PV.i >= PV.list.length - 1; $('#pv-pos').textContent = (PV.i + 1) + ' / ' + PV.list.length; }
+}
+ACT.prevUjian = async el => {
+  const u = ujianById(el.dataset.id); if (!u) return;
+  const ids = csv(u.soalIds);
+  if (!ids.length) { toast('warn', 'Belum ada soal', 'Ujian ini belum memiliki soal.'); return; }
+  let list = ids.map(id => soalById(id)).filter(Boolean);
+  const h = openModal({ title: 'Pratinjau Soal', icon: 'eye', size: 'lg', sub: u.nama, body: '<div class="muted ta-c" style="padding:30px">Memuat soal…</div>',
+    foot: '<button class="btn btn-outline" id="pv-prev" data-a="pvPrev">' + ic('arrowl', 's16') + 'Sebelumnya</button><span class="muted small grow ta-c" id="pv-pos"></span><button class="btn btn-outline" id="pv-next" data-a="pvNext">Berikutnya' + ic('arrowr', 's16') + '</button><button class="btn btn-primary" data-a="mClose">Tutup</button>' });
+  if (list.length < ids.length) { // soal di luar cakupan bank pengguna: ambil dari server
+    try { const d = await call('apiExportSoalUjian', u.id); list = ids.map(id => d.soal.find(x => x.id === id)).filter(Boolean); }
+    catch (e) { h.close(); fail(e, 'Gagal memuat soal'); return; }
+  }
+  list = list.filter(x => x.jenis !== 'ESAI').concat(list.filter(x => x.jenis === 'ESAI')); // PG lebih dulu, lalu esai (seperti layar siswa)
+  Object.assign(PV, { id: u.id, list, i: 0 }); pvPaint();
+};
+ACT.pvGo = el => { PV.i = +el.dataset.i; pvPaint(); };
+ACT.pvPrev = () => { if (PV.i > 0) { PV.i--; pvPaint(); } };
+ACT.pvNext = () => { if (PV.i < PV.list.length - 1) { PV.i++; pvPaint(); } };
+CHG.pvKey = el => { PV.key = el.checked; pvPaint(); };
 ACT.regenToken = async el => {
   if (!await confirmBox({ title: 'Buat token baru?', msg: 'Token lama tidak berlaku lagi untuk siswa yang belum memulai. Siswa yang sedang mengerjakan tidak terpengaruh.', ok: 'Buat token baru', icon: 'key' })) return;
   try { const r = await call('apiGenerateToken', el.dataset.id), u = ujianById(el.dataset.id); u.token = r.token; persistBoot(); const t = $('#mon-token'); if (t) { t.textContent = r.token; $('#mon-copy').dataset.t = r.token; } ok('Token baru', r.token); } catch (e) { fail(e); }
