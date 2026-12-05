@@ -333,6 +333,7 @@ function drawTable(id, keepPage) {
     '<label class="row g8 hide-m">Baris per halaman <select class="select" style="min-height:34px;width:76px;padding:4px 28px 4px 10px" data-ch="tblPer" data-t="' + id + '">' + [5, 10, 25, 50].map(n => '<option' + (n === per ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label></div>' +
     '<div class="pager">' + pagerHtml(id, st.page, pages) + '</div></div>';
   host.innerHTML = h;
+  if (cfg.math) upgradeMath(host);
   cfg.onSel && cfg.onSel(Array.from(st.sel));
 }
 function pagerHtml(id, p, n) {
@@ -1369,6 +1370,16 @@ function applyBoot(b, fromCache) {
   store.set('brand', { appName: S.cfg.appName, school: S.cfg.school, logo: S.cfg.logo });
   persistBoot();
 }
+/** Terapkan sebagian data (pembaruan real-time ringan): hanya kunci yang dikirim server yang diganti. */
+function applyPartial(b) {
+  syncClock(b.serverNow); S.user = b.user;
+  if (b.cfg) { S.cfg = Object.assign(S.cfg, b.cfg); document.title = S.cfg.appName || 'CBT Online'; }
+  if (b.kelas) S.kelas = b.kelas; if (b.mapel) S.mapel = b.mapel;
+  if (b.users) { S.users = b.users; if (can('guru')) { const mk = myKelas(); S.users = S.users.filter(u => u.role !== 'siswa' || mk.indexOf(u.kelas) >= 0); } }
+  if (b.ujian) S.ujian = b.ujian; if (b.soal) S.soal = b.soal; if (b.riwayatImpor) S.riwayat = b.riwayatImpor;
+  if (b.guruMapel) S.guruMapel = b.guruMapel; if (b.guruAkses) S.guruAkses = b.guruAkses; if (b.dashboard) S.dash = b.dashboard;
+  persistBoot();
+}
 function snapBoot() {
   if (!S.user) return null;
   const b = { user: S.user, serverNow: 0, cfg: S.cfg, kelas: S.kelas, mapel: S.mapel };
@@ -1377,8 +1388,8 @@ function snapBoot() {
   return b;
 }
 const persistBoot = debounce(() => { const b = snapBoot(); if (b) sess.set('boot', b); }, 500);
-async function refreshBoot(quiet) {
-  try { const b = await call('apiBootstrap'); applyBoot(b); softRefresh(); return true; }
+async function refreshBoot(quiet, parts) {
+  try { const b = await call('apiBootstrap', parts || null); if (b.partial) applyPartial(b); else applyBoot(b); softRefresh(); return true; }
   catch (e) { if (!quiet && e.code !== 'AUTH') toast('warn', 'Tidak dapat menyegarkan data', e.message); return false; }
 }
 async function loadHasil(force) {
@@ -1508,7 +1519,19 @@ async function pulse() {
     const ch = k => o[k] !== v[k];
     const data = ['Ujian', 'Users', 'Soal', 'Kelas', 'MataPelajaran', 'AppConfig'].some(ch);
     const hasil = ch('Hasil') || (S.user.role === 'siswa' && ch('Peserta_Ujian'));
-    if (data || hasil) { if (isStaff() && S.hasil && (hasil || data)) S.hasilAt = 0; await refreshBoot(true); if (isStaff() && S.hasil && ch('Hasil')) loadHasil(true).then(() => softRefresh()).catch(() => { }); }
+    if (S.user.role === 'siswa') { if (data || hasil) await refreshBoot(true); return; }
+    // Staf: muat HANYA bagian yang berubah (jauh lebih ringan daripada memuat ulang semuanya)
+    const parts = [];
+    if (ch('Ujian')) parts.push('ujian', 'dashboard');
+    if (ch('Users')) parts.push('users', 'dashboard', 'guru');
+    if (ch('Soal')) parts.push('soal');
+    if (ch('Kelas')) parts.push('kelas', 'guru');
+    if (ch('MataPelajaran')) parts.push('mapel', 'guru');
+    if (ch('AppConfig')) parts.push('cfg');
+    if (ch('Hasil')) { parts.push('dashboard'); if (S.hasil) S.hasilAt = 0; }
+    const uniq = parts.filter((x, i) => parts.indexOf(x) === i);
+    if (uniq.length) await refreshBoot(true, uniq);
+    if (ch('Hasil') && S.hasil) loadHasil(true).then(() => softRefresh()).catch(() => { });
   } catch (e) { /* diam: percobaan berikutnya 4 detik lagi */ }
   finally { pulseBusy = false; }
 }
@@ -2125,14 +2148,14 @@ ROUTES.soal = {
   },
   mount() {
     regTable('soal', {
-      per: 10, sel: true, id: r => r.id, key: soalKey(), rows: soalRows, unit: 'soal',
+      per: 10, sel: true, math: true, id: r => r.id, key: soalKey(), rows: soalRows, unit: 'soal',
       onSel: ids => { const b = $('#bulk-soal'); if (b) b.innerHTML = ids.length ? '<div class="callout" style="margin-bottom:12px;align-items:center"><b class="grow">' + ids.length + ' soal dipilih</b><button class="btn btn-danger btn-sm" data-a="bulkDelSoal">' + ic('trash', 's16') + 'Hapus</button></div>' : ''; },
       empty: { icon: 'book', title: S.soal.length ? 'Tidak ada soal yang cocok' : 'Bank soal masih kosong', msg: S.soal.length ? 'Ubah kata kunci atau filter pencarian.' : 'Tambahkan soal satu per satu atau impor massal dari Excel/CSV.', btn: S.soal.length ? null : { t: 'Tambah Soal', a: 'newSoal', icon: 'plus' } },
       cols: [
         { h: 'Preview Soal &amp; Konten', cls: 'qprev', c: r => {
           const flags = []; if (/\$/.test(r.teks + LETTERS.map(L => r['opsi' + L]).join(''))) flags.push('<span class="tag">' + ic('sigma', 's14') + 'LaTeX Formula</span>'); if (r.gambar || /!\[/.test(r.teks)) flags.push('<span class="tag info">' + ic('image', 's14') + 'Bergambar</span>'); if (r.jenis === 'ESAI') flags.push('<span class="tag peach">Manual Grade</span>');
-          const opts = r.jenis === 'PG' ? '<div class="row wrap g8">' + LETTERS.filter(L => r['opsi' + L]).map(L => '<span class="opt-chip' + (r.kunci === L ? ' key' : '') + '">' + (r.kunci === L ? ic('check', 's14') : '') + L + '. ' + esc(plainText(r['opsi' + L]).slice(0, 22)) + (r.kunci === L ? ' (Kunci)' : '') + '</span>').join('') + '</div>' : '<div><span class="opt-chip">Pedoman: ' + (r.kunci ? esc(plainText(r.kunci).slice(0, 50)) : 'belum diisi') + '</span></div>';
-          return '<div class="row g8 wrap">' + flags.join('') + '<span class="id-code">ID #' + esc(r.id.slice(0, 8).toUpperCase()) + '</span></div><div class="qt">' + esc(plainText(r.teks)) + '</div>' + opts;
+          const opts = r.jenis === 'PG' ? '<div class="row wrap g8">' + LETTERS.filter(L => r['opsi' + L]).map(L => '<span class="opt-chip' + (r.kunci === L ? ' key' : '') + '">' + (r.kunci === L ? ic('check', 's14') : '') + '<b>' + L + '.</b><span class="rich">' + rich(r['opsi' + L]) + '</span>' + (r.kunci === L ? ' (Kunci)' : '') + '</span>').join('') + '</div>' : '<div><span class="opt-chip">Pedoman: ' + (r.kunci ? '<span class="rich">' + rich(String(r.kunci).slice(0, 300)) + '</span>' : 'belum diisi') + '</span></div>';
+          return '<div class="row g8 wrap">' + flags.join('') + '<span class="id-code">ID #' + esc(r.id.slice(0, 8).toUpperCase()) + '</span></div><div class="qt rich">' + rich(r.teks) + '</div>' + (r.gambar ? '<img class="qthumb" src="' + esc(r.gambar) + '" alt="Gambar soal" loading="lazy" referrerpolicy="no-referrer">' : '') + opts;
         } },
         { h: 'Mapel', c: r => '<span class="pill p-pri"><i class="dot"></i>' + esc(mapelName(r.mapelId)) + '</span>' + (r.kategori ? '<div class="muted xs" style="margin-top:4px">' + esc(r.kategori) + '</div>' : '') + '<div style="margin-top:4px">' + (csv(r.kelas).length ? kelasTags(r.kelas) : '<span class="muted xs">Semua kelas</span>') + '</div>' },
         { h: 'Jenis', c: r => jenisPill(r.jenis) + '<div class="muted xs" style="margin-top:4px">Bobot ' + r.bobot + '</div>' },
@@ -2142,7 +2165,7 @@ ROUTES.soal = {
         { h: '<div class="ta-r">Aksi</div>', c: r => '<div class="act"><button class="btn-ic sm" data-a="prevSoal" data-id="' + r.id + '" aria-label="Lihat" title="Lihat">' + ic('eye', 's16') + '</button><button class="btn-ic sm" data-a="editSoal" data-id="' + r.id + '" aria-label="Ubah" title="Ubah">' + ic('pencil', 's16') + '</button><button class="btn-ic sm danger" data-a="delSoal" data-id="' + r.id + '" aria-label="Hapus" title="Hapus">' + ic('trash', 's16') + '</button></div>' }
       ]
     });
-    drawTable('soal'); upgradeMath();
+    loadKatex(); drawTable('soal'); upgradeMath();
   }
 };
 const soalRedraw = () => { TBL.soal.key = soalKey(); drawTable('soal'); upgradeMath(); };

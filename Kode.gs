@@ -382,8 +382,8 @@ function scopedUjianById_(u, id) {
 /* ============================ BOOTSTRAP (1 PANGGILAN) ===================== */
 
 /** Satu panggilan komposit: seluruh data awal sesuai peran → UI bisa dirender sekali & instan. */
-function apiBootstrap(token) {
-  return run_(function () { return bootstrap_(token); });
+function apiBootstrap(token, parts) {
+  return run_(function () { return bootstrap_(token, parts); });
 }
 /** Isi bootstrap dipisah agar bisa dipakai juga oleh login (login + data awal dalam 1 panggilan). */
 /** Sekali saja: tambah header kolom 'tahun' dan isi tahun aktif pada siswa & ujian lama. */
@@ -402,34 +402,35 @@ function ensureTahun_() {
 }
 /** Skema database dibuat oleh SETUP_SUPABASE.sql (bukan lagi oleh aplikasi) — fungsi ini dipertahankan agar alur lama tetap utuh. */
 function ensureSchema_() { /* tidak ada yang perlu dilakukan */ }
-function bootstrap_(token) {
+function bootstrap_(token, parts) {
   return (function () {
     ensureSchema_();
     ensureTahun_();
     const u = auth_(token);
     const cfg = getConfig_();
-    const out = {
-      user: u, serverNow: Date.now(),
-      cfg: cfgPub_(cfg),
-      kelas: readTable_('Kelas'),
-      mapel: readTable_('MataPelajaran')
-    };
+    /* parts (opsional, hanya staf): muat sebagian data saja agar pembaruan real-time ringan. */
+    const part = Array.isArray(parts) && u.role !== 'siswa' ? parts : null;
+    const want = function (k) { return !part || part.indexOf(k) >= 0; };
+    const out = { user: u, serverNow: Date.now(), partial: !!part };
+    if (want('cfg')) out.cfg = cfgPub_(cfg);
+    if (want('kelas')) out.kelas = readTable_('Kelas');
+    if (want('mapel')) out.mapel = readTable_('MataPelajaran');
     if (u.role === 'siswa') {
       Object.assign(out, studentPack_(u));
       return out;
     }
-    const users = readTable_('Users');
+    const users = want('users') ? readTable_('Users') : [];
     const gAll = u.role === 'guru' ? guruAkses_(u.id) : null; let gSet = null;
     if (gAll) { const ids = Object.keys(gAll); if (ids.length) { gSet = {}; for (let i = 0; i < ids.length; i++) { if (!gAll[ids[i]].length) { gSet = null; break; } gAll[ids[i]].forEach(function (kn) { gSet[kn] = 1; }); } } }
-    out.users = users.filter(function (x) { return (u.role === 'admin' || x.role === 'siswa') && (!gSet || x.role !== 'siswa' || gSet[x.kelas]); }).map(pubUser_);
-    const gmap = geoMap_();
-    out.ujian = scopedUjian_(u).map(function (x) { const c = Object.assign({}, x); c.lokasi = gmap[x.id] || null; if (u.role === 'kepsek') c.token = ''; return c; });
+    if (want('users')) out.users = users.filter(function (x) { return (u.role === 'admin' || x.role === 'siswa') && (!gSet || x.role !== 'siswa' || gSet[x.kelas]); }).map(pubUser_);
+    if (want('ujian')) { const gmap = geoMap_();
+    out.ujian = scopedUjian_(u).map(function (x) { const c = Object.assign({}, x); c.lokasi = gmap[x.id] || null; if (u.role === 'kepsek') c.token = ''; return c; }); }
     if (u.role === 'admin' || u.role === 'guru') {
-      out.soal = scopedSoal_(u);
-      out.riwayatImpor = readTable_('RiwayatImpor').slice(-50).reverse();
-      out.guruMapel = u.role === 'guru' ? guruMapelIds_(u.id) : []; out.guruAkses = u.role === 'guru' ? guruAkses_(u.id) : {};
-    } else { out.soal = []; out.riwayatImpor = []; out.guruMapel = []; out.guruAkses = {}; }
-    out.dashboard = dashboard_(u, cfg);
+      if (want('soal')) out.soal = scopedSoal_(u);
+      if (want('riwayat')) out.riwayatImpor = readTable_('RiwayatImpor').slice(-50).reverse();
+      if (want('guru')) { out.guruMapel = u.role === 'guru' ? guruMapelIds_(u.id) : []; out.guruAkses = u.role === 'guru' ? guruAkses_(u.id) : {}; }
+    } else if (!part) { out.soal = []; out.riwayatImpor = []; out.guruMapel = []; out.guruAkses = {}; }
+    if (want('dashboard')) out.dashboard = dashboard_(u, cfg);
     return out;
   })();
 }

@@ -449,3 +449,11 @@ input.rb:checked::after{content:"";width:7px;height:7px;border-radius:50%;backgr
 .modal-back{inset:auto;left:var(--vv-l,0px);top:var(--vv-t,0px);width:var(--vv-w,100vw);height:var(--vv-h,100vh);height:var(--vv-h,100dvh);box-sizing:border-box}
 .modal{max-height:calc(var(--vv-h,100vh) - 32px);max-height:calc(var(--vv-h,100dvh) - 32px)}
 .modal-foot{position:sticky;bottom:0;background:var(--surface);flex:none}
+.qprev{max-width:560px;min-width:260px}
+.qprev .qt{-webkit-line-clamp:5;max-height:9em}
+.qprev .qt img,.qprev .opt-chip img{max-height:110px;width:auto;max-width:100%;border-radius:8px}
+.qprev .qthumb{display:block;max-height:120px;max-width:100%;border-radius:10px;margin:4px 0 8px;border:1px solid var(--border)}
+.qprev .opt-chip{max-width:100%;align-items:flex-start;padding:4px 10px;margin:2px 0}
+.qprev .opt-chip .rich{min-width:0;overflow-wrap:anywhere}
+.qprev .opt-chip .rich p{margin:0}
+.qprev .katex{font-size:1em}
