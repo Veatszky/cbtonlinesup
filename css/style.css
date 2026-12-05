@@ -436,3 +436,4 @@ input.rb:checked::after{content:"";width:7px;height:7px;border-radius:50%;backgr
 .log-card .row{flex-wrap:wrap;gap:4px 8px;align-items:flex-start}
 .log-card .pill{white-space:normal;max-width:100%;min-width:0;border-radius:12px;line-height:1.35;padding:3px 10px;text-align:left;overflow-wrap:anywhere}
 .log-card b,.log-card .small{overflow-wrap:anywhere;word-break:break-word}
+.is-busy{opacity:.55;pointer-events:none}

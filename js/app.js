@@ -180,7 +180,7 @@ function loadBar(d) {
 /* ---------- RPC (fetch → Google Apps Script REST API, gas-pro-api) ----------
  * POST wajib text/plain agar tidak memicu CORS preflight yang ditolak GAS. */
 const NO_RETRY = { apiImporSoal: 1, apiImporUsers: 1, apiCatatImpor: 1, apiUploadGambar: 1, apiUploadLogo: 1, apiCatatPelanggaran: 1, apiPesertaAksi: 1, apiLogin: 1, apiSave: 1, apiDelete: 1, apiGenerateToken: 1 };
-const SILENT = { apiSimpanJawaban: 1, apiStatusPeserta: 1, apiMonitor: 1, apiCatatPelanggaran: 1 };
+const SILENT = { apiPulse: 1, apiSimpanJawaban: 1, apiStatusPeserta: 1, apiMonitor: 1, apiCatatPelanggaran: 1 };
 const SLOW = { apiExportSoalUjian: 1, apiImporSoal: 1, apiImporUsers: 1, apiUploadGambar: 1, apiUploadLogo: 1, apiHasil: 1, apiBootstrap: 1 };
 const apiUrl = () => String((window.CBT_CONFIG && window.CBT_CONFIG.GAS_URL) || '').trim();
 function rpc(fn) {
@@ -188,7 +188,7 @@ function rpc(fn) {
   return new Promise((resolve, reject) => {
     const url = apiUrl();
     if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(url)) { const e = new Error('Alamat server (GAS_URL) belum diisi di js/config.js.'); e.code = 'NET'; return reject(e); }
-    let tries = 0;
+    let tries = 0, authTried = false;
     const call = () => {
       tries++;
       if (!SILENT[fn]) loadBar(1);
@@ -201,12 +201,13 @@ function rpc(fn) {
           if (out && out.success) return resolve(out.data);
           const e = new Error((out && out.message) || 'Terjadi kesalahan pada server.');
           e.code = (out && out.code) || 'ERR';
+          if (e.code === 'AUTH' && fn !== 'apiLogin' && !authTried) { authTried = true; return setTimeout(call, 700); } // antisipasi kegagalan sesaat di server: ulangi sekali sebelum keluar
           if (e.code === 'AUTH') authLost(e.message);
           reject(e);
         })
         .catch(err => {
           clearTimeout(to); if (!SILENT[fn]) loadBar(-1);
-          if (tries < 2 && !NO_RETRY[fn]) return setTimeout(call, 800);
+          if (tries < 2 && !NO_RETRY[fn]) return setTimeout(call, 350);
           const e = new Error('Koneksi bermasalah atau server sibuk. Coba lagi sesaat lagi.');
           e.code = 'NET'; e.raw = err && err.message ? String(err.message) : ''; reject(e);
         });
@@ -366,7 +367,7 @@ function downloadBlob(blob, name) {
 
 /* ==== 10-rich ==== */
 /* =====================================================================
- * Teks kaya: rumus LaTeX ($...$ / $$...$$), gambar ![alt](https://...), **tebal**
+ * Teks kaya: rumus LaTeX ($...$ / $$...$$), gambar ![alt](https://...), **tebal**, *miring*
  * KaTeX dimuat non-blokir dari CDN; sebelum/sesudahnya renderer TeX-lite bawaan
  * menjamin rumus tetap terbaca (HP lambat, jaringan sekolah membatasi CDN, dsb.).
  * ===================================================================== */
@@ -454,7 +455,7 @@ function upgradeMath(root) {
     catch (e) { el.dataset.k = '0'; }
   });
 }
-const RICH_RE = /\\\$|\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$|!\[([^\]]*)\]\((https:\/\/[^\s)]+)\)|\*\*([^*\n]+)\*\*/g;
+const RICH_RE = /\\\$|\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$|!\[([^\]]*)\]\((https:\/\/[^\s)]+)\)|\*\*([^*\n]+)\*\*|\*([^\s*](?:[^*\n]*[^\s*])?)\*/g;
 /* ---------- Tabel di dalam soal (sintaks pipa seperti Markdown) ----------
    | Nama | Nilai |        <- baris judul (jika diikuti baris pemisah)
    | --- | ---: |         <- pemisah: :--- kiri, :---: tengah, ---: kanan
@@ -532,12 +533,13 @@ function richInline(text) {
       out += '<span class="tex' + (block ? ' block' : '') + '" data-tex="' + esc(tex) + '" data-d="' + (block ? 1 : 0) + '">' + texLite(tex) + '</span>';
     } else if (m[4]) out += '<img class="rich-img" src="' + esc(m[4]) + '" alt="' + esc(m[3]) + '" loading="lazy" referrerpolicy="no-referrer">';
     else if (m[5]) out += '<b>' + esc(m[5]) + '</b>';
+    else if (m[6]) { const li = RICH_RE.lastIndex; out += '<i>' + richInline(m[6]) + '</i>'; RICH_RE.lastIndex = li; }
   }
   out += plain(src.slice(last));
   return out;
 }
 // Teks polos untuk pratinjau ringkas (hapus penanda rumus/gambar)
-const plainText = t => (QT.hasTable(t) ? QT.split(t).map(b => b.t === 'tbl' ? ' [tabel] ' : b.v).join(' ') : String(t || '')).replace(/!\[[^\]]*\]\([^)]*\)/g, '[gambar]').replace(/\$\$?([^$]+)\$\$?/g, (a, b) => b.replace(/\\[a-zA-Z]+/g, ' ').replace(/[{}]/g, '')).replace(/\*\*/g, '');
+const plainText = t => (QT.hasTable(t) ? QT.split(t).map(b => b.t === 'tbl' ? ' [tabel] ' : b.v).join(' ') : String(t || '')).replace(/!\[[^\]]*\]\([^)]*\)/g, '[gambar]').replace(/\$\$?([^$]+)\$\$?/g, (a, b) => b.replace(/\\[a-zA-Z]+/g, ' ').replace(/[{}]/g, '')).replace(/\*\*/g, '').replace(/\*([^\s*](?:[^*\n]*[^\s*])?)\*/g, '$1');
 document.addEventListener('error', e => {
   const t = e.target;
   if (t && t.tagName === 'IMG' && (t.classList.contains('rich-img') || t.classList.contains('q-pic'))) {
@@ -981,7 +983,10 @@ DX.build = (d, pics, opt) => {
   };
   const P = (inner, o) => { o = o || {}; return '<w:p><w:pPr>' + (o.keep ? '<w:keepNext/>' : '') + (o.brk ? '<w:pageBreakBefore/>' : '') + (o.border ? '<w:pBdr><w:bottom w:val="single" w:sz="8" w:space="4" w:color="000000"/></w:pBdr>' : '') + (o.tabs ? '<w:tabs>' + o.tabs.map(t => '<w:tab w:val="left" w:pos="' + t + '"/>').join('') + '</w:tabs>' : '') + '<w:spacing w:before="' + (o.before || 0) + '" w:after="' + (o.after === undefined ? 80 : o.after) + '" w:line="276" w:lineRule="auto"/>' + (o.left !== undefined ? '<w:ind w:left="' + o.left + '"' + (o.hang ? ' w:hanging="' + o.hang + '"' : '') + '/>' : '') + (o.jc ? '<w:jc w:val="' + o.jc + '"/>' : '') + '</w:pPr>' + inner + '</w:p>'; };
   // segmen -> run. blok=true: gambar di baris sendiri (soal); false: sebaris (opsi)
-  const runs = (text, blok) => DX.segs(text).map(g => g.t === 'text' ? T(g.v) : g.t === 'br' ? '<w:r><w:br/></w:r>' : (blok ? '<w:r><w:br/></w:r>' + IMG(g.id, 380, 260) + '<w:r><w:br/></w:r>' : IMG(g.id, 170, 130))).join('');
+  // *miring*: pisahkan dulu (rumus $…$ dibiarkan utuh), lalu tiap potongan diproses seperti biasa
+  const ITAL = /\\\$|\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|\*([^\s*](?:[^*\n]*[^\s*])?)\*/g;
+  const itSplit = s => { const out = []; let last = 0, m; s = String(s === null || s === undefined ? '' : s); ITAL.lastIndex = 0; while ((m = ITAL.exec(s))) { if (m[1] === undefined) continue; if (m.index > last) out.push({ v: s.slice(last, m.index), i: 0 }); out.push({ v: m[1], i: 1 }); last = m.index + m[0].length; } if (last < s.length) out.push({ v: s.slice(last), i: 0 }); return out; };
+  const runs = (text, blok) => itSplit(text).map(p => DX.segs(p.v).map(g => g.t === 'text' ? T(g.v, p.i ? { i: 1 } : null) : g.t === 'br' ? '<w:r><w:br/></w:r>' : (blok ? '<w:r><w:br/></w:r>' + IMG(g.id, 380, 260) + '<w:r><w:br/></w:r>' : IMG(g.id, 170, 130))).join('')).join('');
   // --- tabel ---
   const SPC = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="120" w:lineRule="exact"/></w:pPr></w:p>';
   const cruns = (text, bold, mw, mh) => {
@@ -990,7 +995,7 @@ DX.build = (d, pics, opt) => {
       if (!part) return; const b = bold || i % 2 === 1, lead = /^\s/.test(part), trail = /\s$/.test(part) && part.trim();
       if (!part.trim()) { out += T(' ', { b: b }); return; }
       if (lead) out += T(' ');
-      DX.segs(part).forEach(g => { out += g.t === 'text' ? T(g.v, { b: b }) : g.t === 'br' ? '<w:r><w:br/></w:r>' : IMG(g.id, mw, mh); });
+      itSplit(part).forEach(p => DX.segs(p.v).forEach(g => { out += g.t === 'text' ? T(g.v, { b: b, i: p.i }) : g.t === 'br' ? '<w:r><w:br/></w:r>' : IMG(g.id, mw, mh); }));
       if (trail) out += T(' ');
     });
     return out;
@@ -1369,7 +1374,7 @@ async function refreshBoot(quiet) {
 }
 async function loadHasil(force) {
   if (S.hasil && !force && Date.now() - S.hasilAt < 15000) return S.hasil;
-  const d = await call('apiHasil', {}); syncClock(d.serverNow); S.hasil = d.rows; S.hasilAt = Date.now(); return S.hasil;
+  const d = await call('apiHasil', {}); syncClock(d.serverNow); S.hasil = d.rows; S.hasilLocked = d.locked || []; S.hasilAt = Date.now(); return S.hasil;
 }
 // Tampilkan data cache seketika, segarkan di latar belakang, render ulang hanya jika berubah
 function ensureHasil() {
@@ -1469,7 +1474,7 @@ SUB.login = async f => {
   catch (e) { er.textContent = e.message; er.classList.remove('hidden'); btn.disabled = false; btn.textContent = 'Masuk'; $('#lg-pin').select(); }
 };
 async function startSession(ses) {
-  S.token = ses.token; sess.set('token', ses.token); S.hasil = null; S.hasilAt = 0;
+  S.token = ses.token; sess.set('token', ses.token); S.hasil = null; S.hasilLocked = []; S.hasilAt = 0;
   applyBoot(ses.boot); enterApp(false);
 }
 function enterApp(fromCache) {
@@ -1479,13 +1484,31 @@ function enterApp(fromCache) {
   else go(homeRoute(), {}, { noHist: true });
   (window.requestIdleCallback || (f => setTimeout(f, 600)))(() => { loadKatex(); });
   if (isStaff()) setTimeout(() => { loadHasil(true).then(() => softRefresh()).catch(() => { }); }, 300);
-  clearInterval(bootTimer);
-  bootTimer = setInterval(() => { if (!document.hidden && S.user && !S.inExam) refreshBoot(true); }, 45000);
+  clearInterval(bootTimer); clearInterval(pulseTimer); S.pv = null;
+  bootTimer = setInterval(() => { if (!document.hidden && S.user && !S.inExam) refreshBoot(true); }, S.user.role === 'siswa' ? 15000 : 60000);
+  pulseTimer = setInterval(pulse, 4000); pulse();
 }
+/* ---------- Real-time: denyut ringan tiap 4 detik; data dimuat ulang hanya bila ada yang berubah ---------- */
+let pulseTimer = 0, pulseBusy = false;
+async function pulse() {
+  if (!S.user || !S.token || S.inExam || document.hidden || pulseBusy) return;
+  pulseBusy = true;
+  try {
+    const r = await call('apiPulse'), v = r.v, o = S.pv; S.pv = v; syncClock(r.serverNow);
+    if (!o) return;
+    const ch = k => o[k] !== v[k];
+    const data = ['Ujian', 'Users', 'Soal', 'Kelas', 'MataPelajaran', 'AppConfig'].some(ch);
+    const hasil = ch('Hasil') || (S.user.role === 'siswa' && ch('Peserta_Ujian'));
+    if (data || hasil) { if (isStaff() && S.hasil && (hasil || data)) S.hasilAt = 0; await refreshBoot(true); if (isStaff() && S.hasil && ch('Hasil')) loadHasil(true).then(() => softRefresh()).catch(() => { }); }
+  } catch (e) { /* diam: percobaan berikutnya 4 detik lagi */ }
+  finally { pulseBusy = false; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user) { pulse(); if (cur.name === 'monitor') pollMon(true); } });
+window.addEventListener('online', () => { if (S.user) { pulse(); if (cur.name === 'monitor') pollMon(true); } });
 function authLost(msg) {
   if (!S.token) return;
   if (S.inExam) { toast('warn', 'Sesi login berakhir', 'Jawaban Anda tetap tersimpan di perangkat ini. Beri tahu pengawas ujian.'); return; }
-  S.token = null; sess.del('token'); sess.del('boot'); clearInterval(bootTimer);
+  S.token = null; sess.del('token'); sess.del('boot'); clearInterval(bootTimer); clearInterval(pulseTimer);
   showLogin(msg || 'Sesi berakhir. Silakan masuk kembali.');
 }
 ACT.logout = async () => {
@@ -1749,8 +1772,8 @@ function ufPaint() {
       '<div class="grid g3 mt16">' + fld('Waktu Mulai', '<input class="input" type="datetime-local" name="mulai" data-ch="ufF" data-f="mulai" value="' + esc(f.mulai) + '">', 'Siswa dapat memulai sejak waktu ini.', 1) + fld('Waktu Selesai', '<input class="input" type="datetime-local" name="selesai" data-ch="ufF" data-f="selesai" value="' + esc(f.selesai) + '">', 'Batas akhir siswa dapat memulai.', 1) + fld('Durasi (menit)', '<input class="input" type="number" min="1" max="600" name="durasi" data-in="ufF" data-f="durasi" value="' + esc(f.durasi) + '">', 'Dihitung sejak siswa menekan Mulai.', 1) + '</div>';
   } else if (f.step === 2) {
     b.innerHTML = '<div class="row between wrap g12"><div><h2>Pilih Soal dari Bank Soal</h2><div class="muted small">Mapel: <b>' + esc(mapelName(f.mapelId)) + '</b>. Urutan akan diacak per siswa bila pengacakan diaktifkan.</div></div><div class="row g8 wrap"><span class="pill p-pri" id="uf-cnt"></span><span class="pill p-peach" id="uf-bobot"></span></div></div>' +
-      '<div class="filters mt16"><div class="input-ic grow">' + ic('search') + '<input class="input" data-in="ufQ" placeholder="Cari teks soal atau kategori…" value="' + esc(f.q) + '"></div><select class="select" style="width:auto;min-width:160px" data-ch="ufKat" id="uf-kat"></select><button class="btn btn-soft btn-sm" data-a="ufAll">Pilih semua (terfilter)</button><button class="btn btn-ghost btn-sm" data-a="ufNone">Kosongkan</button></div><div id="uf-soal"></div>';
-    ufKat(); ufSoalList();
+      '<div class="filters mt16"><div class="input-ic grow">' + ic('search') + '<input class="input" data-in="ufQ" placeholder="Cari teks soal atau kategori…" value="' + esc(f.q) + '"></div><select class="select" style="width:auto;min-width:130px" data-ch="ufFk" id="uf-fk" aria-label="Filter kelas"></select><select class="select" style="width:auto;min-width:130px" data-ch="ufFj" id="uf-fj" aria-label="Filter jenis soal"><option value="">Semua jenis</option><option value="PG"' + (f.fj === 'PG' ? ' selected' : '') + '>Pilihan Ganda</option><option value="ESAI"' + (f.fj === 'ESAI' ? ' selected' : '') + '>Esai</option></select><select class="select" style="width:auto;min-width:160px" data-ch="ufKat" id="uf-kat"></select><button class="btn btn-soft btn-sm" data-a="ufAll">Pilih semua (terfilter)</button><button class="btn btn-ghost btn-sm" data-a="ufNone">Kosongkan</button></div><div id="uf-soal"></div>';
+    ufFkOpts(); ufKat(); ufSoalList();
   } else if (f.step === 3) {
     const sw = (n, l, d) => '<label class="row g12" style="padding:14px;border:1px solid var(--border);border-radius:14px;cursor:pointer"><span class="switch"><input type="checkbox" name="' + n + '" data-ch="ufF" data-f="' + n + '"' + (f[n] ? ' checked' : '') + '><i></i></span><span class="grow"><b>' + l + '</b><span class="muted small" style="display:block">' + d + '</span></span></label>';
     b.innerHTML = '<h2>Pengaturan Ujian &amp; Keamanan</h2><div class="grid g2 mt16">' + sw('acakSoal', 'Acak urutan soal', 'Setiap siswa mendapat urutan berbeda; tersimpan agar tidak berubah saat dimuat ulang.') + sw('acakOpsi', 'Acak urutan opsi jawaban', 'Huruf opsi (A–E) diacak per siswa; kunci tidak pernah dikirim ke browser.') + sw('tampilNilai', 'Tampilkan nilai ke siswa', 'Jika dimatikan, siswa hanya melihat bahwa jawabannya sudah terkirim.') + '</div>' +
@@ -1766,7 +1789,8 @@ function ufPaint() {
   }
 }
 function ufKat() { const f = UI.uf, el = $('#uf-kat'); if (!el) return; const ks = Array.from(new Set(S.soal.filter(s => s.mapelId === f.mapelId && s.kategori).map(s => s.kategori))).sort(); el.innerHTML = '<option value="">Semua kategori</option>' + ks.map(k => '<option' + (k === f.kat ? ' selected' : '') + '>' + esc(k) + '</option>').join(''); }
-function ufFiltered() { const f = UI.uf, q = f.q.toLowerCase(); return S.soal.filter(s => s.mapelId === f.mapelId && (!f.kelas.length || !csv(s.kelas).length || csv(s.kelas).some(k => f.kelas.indexOf(k) >= 0) || f.soalIds.indexOf(s.id) >= 0) && (!f.kat || s.kategori === f.kat) && (!q || (plainText(s.teks) + ' ' + s.kategori).toLowerCase().indexOf(q) >= 0)); }
+function ufFkOpts() { const f = UI.uf, el = $('#uf-fk'); if (!el) return; const ks = kelasAllowed(f.mapelId); if (f.fk && ks.indexOf(f.fk) < 0) f.fk = ''; el.innerHTML = '<option value="">Semua kelas</option>' + ks.map(k => '<option' + (k === f.fk ? ' selected' : '') + '>' + esc(k) + '</option>').join(''); }
+function ufFiltered() { const f = UI.uf, q = f.q.toLowerCase(); return S.soal.filter(s => s.mapelId === f.mapelId && (!f.fk || csv(s.kelas).indexOf(f.fk) >= 0) && (!f.fj || s.jenis === f.fj) && (!f.kelas.length || !csv(s.kelas).length || csv(s.kelas).some(k => f.kelas.indexOf(k) >= 0) || f.soalIds.indexOf(s.id) >= 0) && (!f.kat || s.kategori === f.kat) && (!q || (plainText(s.teks) + ' ' + s.kategori).toLowerCase().indexOf(q) >= 0)); }
 function ufSoalList() {
   const f = UI.uf, host = $('#uf-soal'); if (!host) return;
   const rows = ufFiltered(), sel = new Set(f.soalIds), per = 20, pages = Math.max(1, Math.ceil(rows.length / per)); f.page = clamp(f.page, 1, pages);
@@ -1785,6 +1809,8 @@ CHG.ufF = el => {
 };
 CHG.ufKelas = el => { const f = UI.uf, v = el.value; f.kelas = el.checked ? f.kelas.concat(v) : f.kelas.filter(x => x !== v); el.parentElement.classList.toggle('on', el.checked); };
 INP.ufQ = debounce(el => { UI.uf.q = el.value; UI.uf.page = 1; ufSoalList(); }, 150);
+CHG.ufFk = el => { UI.uf.fk = el.value; UI.uf.page = 1; ufSoalList(); };
+CHG.ufFj = el => { UI.uf.fj = el.value; UI.uf.page = 1; ufSoalList(); };
 CHG.ufKat = el => { UI.uf.kat = el.value; UI.uf.page = 1; ufSoalList(); };
 ACT.ufTog = el => { const f = UI.uf, id = el.dataset.id, i = f.soalIds.indexOf(id); if (i >= 0) f.soalIds.splice(i, 1); else f.soalIds.push(id); ufSoalList(); };
 ACT.ufAll = () => { const f = UI.uf; ufFiltered().forEach(s => { if (f.soalIds.indexOf(s.id) < 0) f.soalIds.push(s.id); }); ufSoalList(); };
@@ -1863,7 +1889,7 @@ ROUTES.monitor = {
     });
     drawTable('mon'); paintMon();
     clearInterval(monTimer); clearInterval(monClock);
-    pollMon(); monTimer = setInterval(() => { if (!document.hidden) pollMon(); }, 8000);
+    pollMon(true); monTimer = setInterval(() => { if (!document.hidden) pollMon(); }, 4000);
     monClock = setInterval(tickMon, 1000); tickMon();
   },
   leave() { clearInterval(monTimer); clearInterval(monClock); }
@@ -1886,15 +1912,22 @@ function paintMon() {
   drawTable('mon', true);
   const u = d ? d.ujian : ujianById(m.id); if (u) { const st = $('#mon-state'); st && (st.innerHTML = statePill(ujianState(Object.assign({}, ujianById(m.id) || {}, u)))); }
 }
-async function pollMon() {
+let monSeq = 0, monBusy = false;
+async function pollMon(force) {
   const m = UI.mon; if (!m || cur.name !== 'monitor') return;
+  if (monBusy && !force) return; // jangan menumpuk permintaan bila server lambat
+  const seq = ++monSeq; monBusy = true;
   try {
-    const d = await call('apiMonitor', m.id); if (cur.name !== 'monitor' || UI.mon.id !== d.ujian.id) return;
-    syncClock(d.serverNow); m.data = d; m.at = Date.now();
+    const d = await call('apiMonitor', m.id);
+    if (seq !== monSeq || cur.name !== 'monitor' || UI.mon.id !== d.ujian.id) return; // abaikan respons usang
+    const nw = Date.now();
+    d.rows.forEach(r => { const p = MONP[r.siswaId]; if (!p) return; if (p.busy) { /* aksi berjalan: pertahankan tampilan lokal */ const old = m.data && m.data.rows.find(x => x.siswaId === r.siswaId); if (old) Object.assign(r, old); } else if (p.until < nw || r.status === p.st) delete MONP[r.siswaId]; else if (p.st) r.status = p.st; });
+    syncClock(d.serverNow); m.data = d; m.at = nw;
     const u = ujianById(m.id); if (u) { Object.assign(u, { status: d.ujian.status, token: d.ujian.token || u.token, mulai: d.ujian.mulai, selesai: d.ujian.selesai, durasi: d.ujian.durasi }); const t = $('#mon-token'); if (t) { t.textContent = u.token; $('#mon-copy').dataset.t = u.token; } }
     TBL.mon.empty = { icon: 'users', title: 'Tidak ada siswa', msg: 'Belum ada siswa pada kelas tujuan atau filter tidak cocok.' };
-    paintMon(); const s = $('#mon-sync'); if (s) s.innerHTML = '<i class="dot" style="color:var(--ok)"></i>Tersinkronisasi';
-  } catch (e) { const s = $('#mon-sync'); if (s) s.innerHTML = '<i class="dot" style="color:var(--err)"></i>Terputus — mencoba lagi'; }
+    paintMon(); const sy = $('#mon-sync'); if (sy) sy.innerHTML = '<i class="dot" style="color:var(--ok)"></i>Tersinkronisasi ' + fTime(new Date());
+  } catch (e) { const sy = $('#mon-sync'); if (sy) sy.innerHTML = '<i class="dot" style="color:var(--err)"></i>Terputus — mencoba lagi'; }
+  finally { if (seq === monSeq) monBusy = false; }
 }
 function tickMon() {
   const u = UI.mon && ujianById(UI.mon.id); if (!u || !$('#cd-v')) return;
@@ -1907,7 +1940,7 @@ function tickMon() {
 }
 INP.monF = debounce(el => { UI.mon[el.dataset.f] = el.value; TBL.mon.key = JSON.stringify([UI.mon.q, UI.mon.kelas, UI.mon.st]); drawTable('mon'); }, 120);
 CHG.monF = el => { UI.mon[el.dataset.f] = el.value; TBL.mon.key = JSON.stringify([UI.mon.q, UI.mon.kelas, UI.mon.st]); drawTable('mon'); };
-ACT.monRefresh = () => pollMon();
+ACT.monRefresh = () => pollMon(true);
 ACT.regenToken = async el => {
   if (!await confirmBox({ title: 'Buat token baru?', msg: 'Token lama tidak berlaku lagi untuk siswa yang belum memulai. Siswa yang sedang mengerjakan tidak terpengaruh.', ok: 'Buat token baru', icon: 'key' })) return;
   try { const r = await call('apiGenerateToken', el.dataset.id), u = ujianById(el.dataset.id); u.token = r.token; persistBoot(); const t = $('#mon-token'); if (t) { t.textContent = r.token; $('#mon-copy').dataset.t = r.token; } ok('Token baru', r.token); } catch (e) { fail(e); }
@@ -1917,15 +1950,25 @@ ACT.tutupUjian = async el => {
   const u = ujianById(el.dataset.id); const prev = u.status; u.status = 'ditutup'; $('#mon-state').innerHTML = statePill('ditutup'); el.remove();
   try { const r = await call('apiTutupUjian', u.id); ok('Ujian ditutup', r.dikumpulkan + ' jawaban peserta dikumpulkan.'); S.hasil && loadHasil(true).catch(() => { }); pollMon(); persistBoot(); } catch (e) { u.status = prev; fail(e); softRefresh(); go('monitor', { id: u.id }, { keep: true }); }
 };
+const MONP = {}; // aksi yang sedang diproses: siswaId -> {st, until}. Menjaga tampilan agar tidak ditimpa data polling lama.
 ACT.monAksi = async el => {
-  const aksi = el.dataset.aksi, sid = el.dataset.sid, m = UI.mon, r = m.data && m.data.rows.find(x => x.siswaId === sid); if (!r) return;
-  if (aksi === 'akhiri' && !await confirmBox({ title: 'Akhiri ujian ' + r.nama + '?', msg: 'Jawaban saat ini akan dikumpulkan dan dinilai.', ok: 'Akhiri' })) return;
+  const aksi = el.dataset.aksi, sid = el.dataset.sid, m = UI.mon, r = m && m.data && m.data.rows.find(x => x.siswaId === sid); if (!r) return;
+  if (MONP[sid] && MONP[sid].busy) return; // cegah klik ganda
+  if (aksi === 'akhiri' && !await confirmBox({ title: 'Akhiri ujian ' + r.nama + '?', msg: 'Jawaban saat ini akan dikumpulkan dan dinilai. Siswa tidak dapat melanjutkan ujian.', ok: 'Akhiri & kumpulkan', icon: 'check' })) return;
   if (aksi === 'reset' && !await confirmBox({ title: 'Reset peserta ' + r.nama + '?', danger: true, ok: 'Reset', msg: 'Jawaban dan hasil siswa ini dihapus sehingga ia dapat mengerjakan ulang dari awal.' })) return;
-  const snap = JSON.stringify(r);
+  const snap = JSON.stringify(r), target = aksi === 'buka' ? 'berlangsung' : aksi === 'akhiri' ? 'selesai' : aksi === 'reset' ? 'belum' : null;
+  MONP[sid] = { busy: true, st: target, until: Date.now() + 60000 };
+  if (el.classList) { el.disabled = true; el.classList.add('is-busy'); }
   if (aksi === 'buka') { r.status = 'berlangsung'; r.pelanggaran = 0; } else if (aksi === 'akhiri') r.status = 'selesai'; else if (aksi === 'reset') { r.status = 'belum'; r.answered = 0; r.pelanggaran = 0; r.mulai = ''; r.skor = null; }
   paintMon();
-  try { const x = await call('apiPesertaAksi', m.id, sid, aksi); ok(aksi === 'tambahWaktu' ? 'Waktu ditambah +10 menit' : aksi === 'buka' ? 'Ujian dibuka kembali' : aksi === 'akhiri' ? 'Ujian diakhiri' : 'Peserta direset', r.nama); if (aksi === 'reset' || aksi === 'akhiri') { S.hasilAt = 0; } pollMon(); }
-  catch (e) { Object.assign(r, JSON.parse(snap)); paintMon(); fail(e, 'Aksi gagal'); }
+  try {
+    const x = await call('apiPesertaAksi', m.id, sid, aksi);
+    if (aksi === 'tambahWaktu') ok('Waktu ditambah +10 menit', r.nama);
+    else { ok(aksi === 'buka' ? 'Ujian dibuka kembali' : aksi === 'akhiri' ? 'Ujian diakhiri & dikumpulkan' : 'Peserta direset', r.nama); if (aksi === 'akhiri' && x && x.skor !== undefined && x.skor !== null) r.skor = x.skor; }
+    if (aksi === 'reset' || aksi === 'akhiri') { S.hasilAt = 0; if (S.hasil) loadHasil(true).catch(() => { }); }
+    MONP[sid] = { st: target, until: Date.now() + 6000 }; // lindungi dari satu-dua polling yang masih membawa data lama
+    pollMon(true);
+  } catch (e) { delete MONP[sid]; Object.assign(r, JSON.parse(snap)); paintMon(); fail(e, 'Aksi gagal — tidak ada perubahan'); pollMon(true); }
 };
 
 /* ==== 50-staff-b ==== */
@@ -2011,6 +2054,7 @@ ACT.prevSoal = el => { const s = soalById(el.dataset.id); if (!s) return; openMo
 
 /* ---------- Form Soal ---------- */
 const TOOLS = [
+  ['I', 'Cetak miring (Ctrl+I)', '*teks*', 'teks'], ['B', 'Cetak tebal (Ctrl+B)', '**teks**', 'teks'],
   ['x²', 'Pangkat', '$x^{2}$', 'x'], ['xₙ', 'Indeks', '$x_{n}$', 'x'], ['√', 'Akar', '$\\sqrt{x}$', 'x'], ['ⁿ√', 'Akar pangkat n', '$\\sqrt[3]{x}$', 'x'], ['a/b', 'Pecahan', '$\\frac{a}{b}$', 'a'],
   ['log', 'Logaritma', '$^{2}\\log x$', 'x'], ['ln', 'Logaritma natural', '$\\ln x$', 'x'], ['[ ]', 'Matriks 2×2', '$\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}$', 'a'], ['Σ', 'Sigma', '$\\sum_{i=1}^{n} i$', 'i'], ['∫', 'Integral', '$\\int_{0}^{1} x\\,dx$', 'x'],
   ['≤', 'Kurang dari sama dengan', '$\\leq$', ''], ['≥', 'Lebih dari sama dengan', '$\\geq$', ''], ['π', 'Pi', '$\\pi$', ''], ['°', 'Derajat', '$30^{\\circ}$', '30'], ['×', 'Kali', '$\\times$', '']
@@ -2036,8 +2080,8 @@ ROUTES['soal-form'] = {
       '<div class="field"><label class="label" for="sf-kat">Kategori / materi</label><input class="input" id="sf-kat" name="kategori" data-in="sfF" data-f="kategori" value="' + esc(f.kategori) + '" placeholder="mis. Logaritma" list="sf-kats" maxlength="60"><datalist id="sf-kats">' + Array.from(new Set(S.soal.map(s => s.kategori).filter(Boolean))).map(k => '<option value="' + esc(k) + '">').join('') + '</datalist></div>' +
       '<div class="field"><label class="label" for="sf-bobot">Bobot nilai</label><input class="input" id="sf-bobot" name="bobot" type="number" min="0.5" max="100" step="0.5" data-in="sfF" data-f="bobot" value="' + esc(f.bobot) + '"></div></div>' +
       '<div class="field"><span class="label">Jenis soal</span><div class="seg" role="group" aria-label="Jenis soal"><button type="button" data-a="sfJenis" data-j="PG" class="' + (f.jenis === 'PG' ? 'on' : '') + '">Pilihan Ganda</button><button type="button" data-a="sfJenis" data-j="ESAI" class="' + (f.jenis === 'ESAI' ? 'on' : '') + '">Esai (dinilai guru)</button></div></div>' +
-      '<div class="panel"><div class="row between wrap"><b>Toolbar rumus</b><span class="muted xs">Klik untuk menyisipkan ke kolom yang sedang aktif</span></div><div class="chips mt8" id="sf-tools">' + TOOLS.map((t, i) => '<button type="button" class="chip" data-a="sfTool" data-i="' + i + '" title="' + esc(t[1]) + '" aria-label="' + esc(t[1]) + '" style="min-width:40px;justify-content:center">' + esc(t[0]) + '</button>').join('') + '<button type="button" class="chip" data-a="sfImg" title="Sisipkan gambar dari URL">' + ic('image', 's14') + 'Gambar</button><button type="button" class="chip" data-a="sfTable" title="Sisipkan atau ubah tabel pada isi soal / pedoman">' + ic('grid', 's14') + 'Tabel</button></div></div>' +
-      '<div class="field"><label class="label" for="sf-teks">Isi soal <span class="req">*</span></label><textarea class="textarea" id="sf-teks" name="teks" data-in="sfF" data-f="teks" rows="5" maxlength="6000" placeholder="Tulis soal. Rumus diapit tanda $…$ , contoh: $x^{2}-3x+2=0$">' + esc(f.teks) + '</textarea><div class="hint">Gunakan <code>$…$</code> untuk rumus sebaris, <code>$$…$$</code> untuk rumus tengah, <code>![keterangan](https://…)</code> untuk gambar, tombol <b>Tabel</b> untuk tabel (baris <code>| a | b |</code>). Tabel juga bisa dipakai di pedoman esai dan di setiap opsi A–E (tombol Tabel di samping opsi).</div></div>' +
+      '<div class="panel"><div class="row between wrap"><b>Toolbar rumus</b><span class="muted xs">Klik untuk menyisipkan ke kolom yang sedang aktif</span></div><div class="chips mt8" id="sf-tools">' + TOOLS.map((t, i) => '<button type="button" class="chip" data-a="sfTool" data-i="' + i + '" title="' + esc(t[1]) + '" aria-label="' + esc(t[1]) + '" style="min-width:40px;justify-content:center">' + (t[0] === 'I' ? '<i>I</i>' : t[0] === 'B' ? '<b>B</b>' : esc(t[0])) + '</button>').join('') + '<button type="button" class="chip" data-a="sfImg" title="Sisipkan gambar dari URL">' + ic('image', 's14') + 'Gambar</button><button type="button" class="chip" data-a="sfTable" title="Sisipkan atau ubah tabel pada isi soal / pedoman">' + ic('grid', 's14') + 'Tabel</button></div></div>' +
+      '<div class="field"><label class="label" for="sf-teks">Isi soal <span class="req">*</span></label><textarea class="textarea" id="sf-teks" name="teks" data-in="sfF" data-f="teks" rows="5" maxlength="6000" placeholder="Tulis soal. Rumus diapit tanda $…$ , contoh: $x^{2}-3x+2=0$">' + esc(f.teks) + '</textarea><div class="hint">Gunakan <code>*miring*</code> (tombol <i>I</i> / Ctrl+I) untuk cetak miring, <code>**tebal**</code> untuk cetak tebal, <code>$…$</code> untuk rumus sebaris, <code>$$…$$</code> untuk rumus tengah, <code>![keterangan](https://…)</code> untuk gambar, tombol <b>Tabel</b> untuk tabel (baris <code>| a | b |</code>). Tabel juga bisa dipakai di pedoman esai dan di setiap opsi A–E (tombol Tabel di samping opsi).</div></div>' +
       '<div class="field"><label class="label" for="sf-gambar">Gambar pendukung (opsional)</label><div class="row g8 wrap"><input class="input grow" id="sf-gambar" name="gambar" data-in="sfF" data-f="gambar" value="' + esc(f.gambar) + '" placeholder="https://… atau unggah dari perangkat" style="min-width:200px"><label class="btn btn-outline" style="cursor:pointer">' + ic('upload', 's16') + 'Unggah<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" data-ch="sfUpload" class="sr"></label></div><div class="hint" id="sf-up">PNG/JPG/WEBP, maks. ±3 MB. Disimpan di Google Drive.</div></div>' +
       '<div id="sf-opts"></div>' +
       '<div class="sticky-bar"><button type="button" class="btn btn-outline" data-a="sfCancel">Batal</button><div class="row g8"><button type="button" class="btn btn-soft" data-a="sfSave" data-more="1">Simpan &amp; Tambah Lagi</button><button class="btn btn-primary" type="submit" id="sf-save">' + ic('check', 's16') + 'Simpan Soal</button></div></div></div>' +
@@ -2059,8 +2103,24 @@ INP.sfF = el => { const f = UI.sf, k = el.dataset.f; f[k] = k === 'bobot' ? el.v
 CHG.sfKelas = el => { const f = UI.sf, v = el.value; f.kelas = el.checked ? f.kelas.concat(v) : f.kelas.filter(x => x !== v); el.parentElement.classList.toggle('on', el.checked); };
 CHG.sfF = el => { const f = UI.sf, k = el.dataset.f; f[k] = el.value; if (k === 'mapelId') { const h = $('#sf-kelas'); if (h) h.innerHTML = sfKelasHtml(f); } if (k === 'kunci') { $$('.opt', $('#sf-prev')).length; } sfPrev(); };
 ACT.sfJenis = el => { UI.sf.jenis = el.dataset.j; if (UI.sf.jenis === 'PG' && !/^[A-E]$/.test(UI.sf.kunci)) UI.sf.kunci = 'A'; if (UI.sf.jenis === 'ESAI' && /^[A-E]$/.test(UI.sf.kunci)) UI.sf.kunci = ''; $$('[data-a=sfJenis]').forEach(b => b.classList.toggle('on', b.dataset.j === UI.sf.jenis)); sfOpts(); sfPrev(); };
+/** Bungkus teks terpilih dengan penanda (spasi di tepi dikeluarkan agar tetap terbaca sebagai miring/tebal). */
+function wrapMark(t, mk) {
+  const a = t.selectionStart || 0, b = t.selectionEnd || 0, v = t.value, raw = v.slice(a, b), core = raw.trim() || 'teks';
+  const lead = raw.trim() ? raw.slice(0, raw.length - raw.trimStart().length) : '', trail = raw.trim() ? raw.slice(raw.trimEnd().length) : '';
+  t.value = v.slice(0, a) + lead + mk + core + mk + trail + v.slice(b);
+  const s0 = a + lead.length + mk.length; try { t.setSelectionRange(s0, s0 + core.length); } catch (x) { /* abaikan */ } t.focus();
+}
+/* Ctrl+I / Ctrl+B pada kolom soal: bungkus teks terpilih dengan penanda miring / tebal */
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+  const k = String(e.key).toLowerCase(), t = e.target;
+  if ((k !== 'i' && k !== 'b') || !t || t.tagName !== 'TEXTAREA' || !t.dataset || !t.dataset.f || !UI.sf) return;
+  e.preventDefault();
+  wrapMark(t, k === 'i' ? '*' : '**'); UI.sf[t.dataset.f] = t.value; sfPrev();
+});
 ACT.sfTool = el => {
   const t = TOOLS[+el.dataset.i], target = $('#' + (UI.sfFocus || 'sf-teks')) || $('#sf-teks'); if (!target) return;
+  if (t[0] === 'I' || t[0] === 'B') { wrapMark(target, t[0] === 'I' ? '*' : '**'); const k0 = target.dataset.f; if (k0) UI.sf[k0] = target.value; sfPrev(); return; }
   const a = target.selectionStart || 0, b = target.selectionEnd || 0, v = target.value, sel = v.slice(a, b);
   let ins = t[2]; if (sel && t[3]) ins = ins.replace(t[3], sel);
   target.value = v.slice(0, a) + ins + v.slice(b); target.focus();
@@ -2446,6 +2506,12 @@ ACT.cpGo = async el => {
 /* =====================================================================
  * Halaman staf (3): Database Hasil, Laporan (Excel/PDF), Statistik, Pengaturan, Bantuan
  * ===================================================================== */
+/** Siswa yang sedang TERKUNCI (belum punya hasil) — hanya untuk tabel Database Hasil, tidak ikut statistik/ekspor. */
+function lockedFilter(f) {
+  if (f.st || f.esai) return [];
+  const q = (f.q || '').toLowerCase();
+  return (S.hasilLocked || []).filter(r => (!tv() || !r.tahun || r.tahun === tv()) && (!q || (r.siswa + ' ' + r.nis).toLowerCase().indexOf(q) >= 0) && (!f.kelas || r.kelas === f.kelas) && (!f.mapelId || r.mapelId === f.mapelId) && (!f.ujianId || r.ujianId === f.ujianId));
+}
 function hasilFilter(f) {
   const q = (f.q || '').toLowerCase(), kkm = S.cfg.kkm, from = f.from ? new Date(f.from + 'T00:00:00').getTime() : 0, to = f.to ? new Date(f.to + 'T00:00:00').getTime() + 86400000 : 0;
   return (S.hasil || []).filter(r => {
@@ -2477,29 +2543,44 @@ ROUTES.hasil = {
       '<select class="select" style="width:auto" data-ch="hsF" data-f="kelas" aria-label="Filter kelas">' + kelasOptions(f.kelas, 'Semua Kelas') + '</select><select class="select" style="width:auto" data-ch="hsF" data-f="mapelId" aria-label="Filter mapel">' + mapelOptions(f.mapelId, 'Semua Mapel') + '</select>' +
       '<select class="select" style="width:auto" data-ch="hsF" data-f="st" aria-label="Filter status"><option value="">Semua Status</option><option value="lulus"' + (f.st === 'lulus' ? ' selected' : '') + '>Lulus</option><option value="remedial"' + (f.st === 'remedial' ? ' selected' : '') + '>Remedial</option></select>' +
       '<label class="chk"><input type="checkbox" class="cb" data-ch="hsEsai"' + (f.esai ? ' checked' : '') + '> Esai belum dinilai</label></div>' +
-      '<div id="tbl-hasil">' + (S.hasil ? '' : skeleton(3)) + '</div>';
+      '<div id="hs-locked">' + lockedBanner() + '</div><div id="tbl-hasil">' + (S.hasil ? '' : skeleton(3)) + '</div>';
   },
   mount() {
     const A = can('admin', 'guru');
     regTable('hasil', {
-      per: 10, id: r => r.id, key: JSON.stringify(UI.hasil), unit: 'hasil', rows: () => hasilFilter(UI.hasil).sort((a, b) => new Date(b.waktuSelesai) - new Date(a.waktuSelesai)),
+      per: 10, id: r => r.id, key: JSON.stringify(UI.hasil), unit: 'hasil', rows: () => lockedFilter(UI.hasil).concat(hasilFilter(UI.hasil).sort((a, b) => new Date(b.waktuSelesai) - new Date(a.waktuSelesai))),
       empty: { icon: 'db', title: 'Belum ada hasil', msg: 'Hasil muncul setelah siswa menyelesaikan ujian atau filter diubah.' },
       cols: [
         { h: 'Siswa', c: r => '<div class="person">' + avatar(r.siswa) + '<div><b>' + esc(r.siswa) + '</b><span class="muted xs">NIS ' + esc(r.nis) + ' · ' + esc(r.kelas) + '</span></div></div>' },
         { h: 'Ujian', c: r => '<b>' + esc(r.ujian) + '</b><div class="muted xs">' + esc(r.mapel) + '</div>' },
-        { h: 'Nilai', c: r => scorePill(r.skor) },
-        { h: 'B / S / K', c: r => '<span class="tnum"><b style="color:var(--ok-t)">' + r.benar + '</b> / <b style="color:var(--err)">' + r.salah + '</b> / ' + r.kosong + '</span>' },
+        { h: 'Nilai', c: r => r.locked ? '<span class="muted">–</span>' : scorePill(r.skor) },
+        { h: 'B / S / K', c: r => r.locked ? '<span class="muted">–</span>' : '<span class="tnum"><b style="color:var(--ok-t)">' + r.benar + '</b> / <b style="color:var(--err)">' + r.salah + '</b> / ' + r.kosong + '</span>' },
         { h: 'Integritas', c: r => integPill(r) },
         { h: 'Status', c: r => statusPill(r) },
-        { h: 'Durasi', c: r => '<span class="tnum">' + fDur(r.durasiDetik) + '</span>' },
-        { h: 'Selesai', c: r => fDT(r.waktuSelesai) },
-        A ? { h: '<div class="ta-r">Aksi</div>', c: r => '<div class="act">' + (r.esaiPending ? '<button class="btn btn-soft btn-sm" data-a="nilaiEsai" data-id="' + r.id + '">' + ic('pencil', 's14') + 'Nilai Esai</button>' : '<button class="btn-ic sm" data-a="nilaiEsai" data-id="' + r.id + '" title="Lihat jawaban esai" aria-label="Lihat esai">' + ic('eye', 's16') + '</button>') + '</div>' } : null
+        { h: 'Durasi', c: r => r.locked ? '<span class="muted">–</span>' : '<span class="tnum">' + fDur(r.durasiDetik) + '</span>' },
+        { h: 'Selesai', c: r => r.locked ? '<span class="muted xs">Belum selesai</span>' : fDT(r.waktuSelesai) },
+        A ? { h: '<div class="ta-r">Aksi</div>', c: r => r.locked ? '<div class="act"><button class="btn btn-primary btn-sm" data-a="hsBuka" data-id="' + r.id + '">' + ic('unlock', 's14') + 'Buka Akses</button><button class="btn btn-outline btn-sm" data-a="hsAkhiri" data-id="' + r.id + '">Akhiri</button></div>' : '<div class="act">' + (r.esaiPending ? '<button class="btn btn-soft btn-sm" data-a="nilaiEsai" data-id="' + r.id + '">' + ic('pencil', 's14') + 'Nilai Esai</button>' : '<button class="btn-ic sm" data-a="nilaiEsai" data-id="' + r.id + '" title="Lihat jawaban esai" aria-label="Lihat esai">' + ic('eye', 's16') + '</button>') + '</div>' } : null
       ].filter(Boolean)
     });
     if (S.hasil) drawTable('hasil'); else { ensureHasil(); }
   }
 };
-const hsRedraw = () => { if (S.hasil && TBL.hasil) { TBL.hasil.key = JSON.stringify(UI.hasil); drawTable('hasil'); } };
+function lockedBanner() { const n = lockedFilter(UI.hasil || {}).length; return n ? '<div class="callout warn mt16">' + ic('lock') + '<div><strong>' + n + ' siswa terkunci</strong> dan belum menyelesaikan ujian. Klik <strong>Buka Akses</strong> agar ia dapat melanjutkan (jawaban tersimpan, hitungan pelanggaran diulang dari 0), atau <strong>Akhiri</strong> untuk mengumpulkan jawabannya sekarang.</div></div>' : ''; }
+const hsRedraw = () => { const lb = $('#hs-locked'); if (lb) lb.innerHTML = lockedBanner(); if (S.hasil && TBL.hasil) { TBL.hasil.key = JSON.stringify(UI.hasil) + (S.hasilLocked || []).length; drawTable('hasil'); } };
+async function hsAksi(el, aksi) {
+  const r = (S.hasilLocked || []).find(x => x.id === el.dataset.id); if (!r) return;
+  if (aksi === 'akhiri' && !await confirmBox({ title: 'Akhiri ujian ' + r.siswa + '?', msg: 'Jawaban yang sudah tersimpan akan dikumpulkan dan dinilai. Siswa tidak dapat melanjutkan lagi.', ok: 'Akhiri' })) return;
+  el.disabled = true;
+  try {
+    await call('apiPesertaAksi', r.ujianId, r.siswaId, aksi);
+    S.hasilLocked = S.hasilLocked.filter(x => x.id !== r.id);
+    ok(aksi === 'buka' ? 'Akses dibuka kembali' : 'Ujian diakhiri', r.siswa + (aksi === 'buka' ? ' dapat melanjutkan ujian.' : ' — jawaban dikumpulkan.'));
+    S.hasilAt = 0; hsRedraw();
+    if (aksi === 'akhiri') loadHasil(true).then(() => softRefresh()).catch(() => { });
+  } catch (e) { el.disabled = false; fail(e, 'Aksi gagal'); }
+}
+ACT.hsBuka = el => hsAksi(el, 'buka');
+ACT.hsAkhiri = el => hsAksi(el, 'akhiri');
 INP.hsF = debounce(el => { UI.hasil[el.dataset.f] = el.value; hsRedraw(); }, 140);
 CHG.hsF = el => { UI.hasil[el.dataset.f] = el.value; hsRedraw(); };
 CHG.hsEsai = el => { UI.hasil.esai = el.checked; hsRedraw(); };

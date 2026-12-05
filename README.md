@@ -1,17 +1,21 @@
-# CBT Online (frontend GitHub Pages + backend Google Apps Script)
+# CBT Online
 
-Struktur:
+Arsitektur: **Vercel/GitHub (halaman web)** → **Google Apps Script (`Kode.gs`, logika)** → **Supabase (database)**.
 
     index.html
     css/style.css
-    js/config.js   <- isi GAS_URL di sini
+    js/config.js   <- GAS_URL (alamat /exec) sudah terisi, jangan ditimpa
     js/app.js
+    vercel.json
+    Kode.gs        <- salinan backend untuk arsip; TIDAK dipublikasikan Vercel (.vercelignore)
 
-Backend: `Kode.gs` di proyek Apps Script (deploy sebagai Web App: Execute as "Me", akses "Anyone").
-Frontend ini TIDAK berisi file .gs. Setelah mengisi `js/config.js`, jalankan:
+Backend dipasang di proyek Apps Script (bersama `Supabase.gs`), deploy sebagai Web App: Execute as "Me", akses "Anyone".
+Kunci Supabase hanya ada di Script Properties Apps Script, tidak pernah di repo ini.
+
+Update:
 
     git add .
     git commit -m "Update"
     git push
 
-Aktifkan GitHub Pages: Settings > Pages > Deploy from a branch > main > / (root).
+Vercel membangun ulang otomatis setelah push.

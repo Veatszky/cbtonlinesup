@@ -24,7 +24,7 @@ const APP = {
   CHUNK: 30000,         // ukuran potongan cache (karakter) agar < 100 KB per kunci
   ESAI_MAX: 1500,       // batas karakter jawaban esai
   ANS_TTL: 21600,       // jawaban sementara di cache: 6 jam (maksimum CacheService)
-  TTL: { Users: 600, Kelas: 1800, MataPelajaran: 1800, Soal: 600, Ujian: 300, Hasil: 120, AppConfig: 1800, RiwayatImpor: 600 }
+  TTL: { Users: 600, Kelas: 1800, MataPelajaran: 1800, Soal: 600, Ujian: 300, Hasil: 600, AppConfig: 1800, RiwayatImpor: 600 }
 };
 
 /** Skema tabel: kolom pertama SELALU id. */
@@ -58,7 +58,7 @@ const API_ROUTES_ = {
   apiBootstrap: apiBootstrap, apiCatatImpor: apiCatatImpor, apiCatatPelanggaran: apiCatatPelanggaran, apiClearRiwayat: apiClearRiwayat,
   apiDelete: apiDelete, apiDetailHasil: apiDetailHasil, apiExportSoalUjian: apiExportSoalUjian, apiGenerateToken: apiGenerateToken,
   apiHapusDataContoh: apiHapusDataContoh, apiHasil: apiHasil, apiImporSoal: apiImporSoal, apiImporUsers: apiImporUsers, apiLogin: apiLogin,
-  apiMonitor: apiMonitor, apiMulaiUjian: apiMulaiUjian, apiNilaiEsai: apiNilaiEsai, apiPesertaAksi: apiPesertaAksi, apiPublicInfo: apiPublicInfo,
+  apiMonitor: apiMonitor, apiMulaiUjian: apiMulaiUjian, apiNilaiEsai: apiNilaiEsai, apiPesertaAksi: apiPesertaAksi, apiPublicInfo: apiPublicInfo, apiPulse: apiPulse,
   apiResetPin: apiResetPin, apiSalinSiswa: apiSalinSiswa, apiSave: apiSave, apiSaveConfig: apiSaveConfig, apiSelesaiUjian: apiSelesaiUjian,
   apiSimpanJawaban: apiSimpanJawaban, apiStatusPeserta: apiStatusPeserta, apiTutupUjian: apiTutupUjian, apiUbahPin: apiUbahPin,
   apiUploadGambar: apiUploadGambar, apiUploadLogo: apiUploadLogo
@@ -170,8 +170,19 @@ function cacheDelBig_(key) {
 function invalidate_() {
   for (let i = 0; i < arguments.length; i++) {
     cacheDelBig_('t_' + arguments[i]);
-    try { CacheService.getScriptCache().put('inv_' + arguments[i], String(Date.now()), 300); } catch (e) { /* abaikan */ }
+    try { const now = String(Date.now()); const c = CacheService.getScriptCache(); c.put('inv_' + arguments[i], now, 300); c.put('ver_' + arguments[i], now, 21600); } catch (e) { /* abaikan */ }
   }
+}
+/** Denyut ringan untuk real-time: hanya membaca penanda versi dari cache (tanpa menyentuh database). */
+function apiPulse(token) {
+  return run_(function () {
+    auth_(token);
+    const names = ['Ujian', 'Users', 'Soal', 'Hasil', 'Kelas', 'MataPelajaran', 'AppConfig', 'Peserta_Ujian'];
+    const got = CacheService.getScriptCache().getAll(names.map(function (n) { return 'ver_' + n; }));
+    const v = {};
+    names.forEach(function (n) { v[n] = got['ver_' + n] || '0'; });
+    return { serverNow: Date.now(), v: v };
+  });
 }
 
 /* ============================ AKSES DATABASE ============================== */
@@ -213,7 +224,16 @@ function secret_() {
   if (_secret) return _secret;
   const p = PropertiesService.getScriptProperties();
   let s = p.getProperty('SESSION_SECRET');
-  if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('SESSION_SECRET', s); }
+  if (!s) {
+    // Pembuatan kunci DISERIALKAN: bila beberapa permintaan pertama datang bersamaan, semuanya memakai kunci yang sama
+    // (kunci berbeda antar-instance membuat token tampak "tidak valid" → pengguna terlogout acak).
+    const lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+    try {
+      s = p.getProperty('SESSION_SECRET');
+      if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('SESSION_SECRET', s); }
+    } finally { lock.releaseLock(); }
+  }
   _secret = s;
   return s;
 }
@@ -228,7 +248,11 @@ function makeToken_(user) {
 }
 function verifyToken_(token) {
   const parts = String(token || '').split('.');
-  if (parts.length !== 2 || sign_(parts[0]) !== parts[1]) throw new Error('AUTH:Sesi tidak valid. Silakan masuk kembali.');
+  if (parts.length !== 2) throw new Error('AUTH:Sesi tidak valid. Silakan masuk kembali.');
+  if (sign_(parts[0]) !== parts[1]) {
+    _secret = null; // kunci di memori instance ini mungkin usang: baca ulang dari Script Properties lalu coba sekali lagi
+    if (sign_(parts[0]) !== parts[1]) throw new Error('AUTH:Sesi tidak valid. Silakan masuk kembali.');
+  }
   let p;
   try { p = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString()); } catch (e) { throw new Error('AUTH:Sesi tidak valid. Silakan masuk kembali.'); }
   if (!p || !p.uid || p.exp < Date.now()) throw new Error('AUTH:Sesi berakhir. Silakan masuk kembali.');
@@ -245,7 +269,8 @@ function auth_(token, roles) {
   const raw = cache.get('usr_' + p.uid);
   if (raw) { u = JSON.parse(raw); }
   else {
-    const rec = readTable_('Users').filter(function (x) { return x.id === p.uid; })[0];
+    // Cari langsung satu baris di database (selalu terbaru, tidak bergantung pada cache daftar pengguna).
+    const rec = readWhere_('Users', { id: p.uid })[0];
     if (rec) { u = pubUser_(rec); cache.put('usr_' + p.uid, JSON.stringify(u), 600); }
   }
   if (!u || u.status !== 'aktif') throw new Error('AUTH:Akun tidak aktif atau tidak ditemukan.');
@@ -1231,24 +1256,22 @@ function finalize_(uj, ps, answers, statusHasil) {
     benar: benar, salah: salah, kosong: kosong, esaiPending: esaiPending, esaiJson: JSON.stringify(esai), nilaiEsaiJson: '{}',
     durasiDetik: Math.max(0, Math.round((Math.min(Date.now(), dl) - ps.mulai) / 1000)), pelanggaran: ps.pelanggaran, status: statusHasil, waktuSelesai: t
   };
-  const fk = 'fin_' + uj.id + '_' + ps.siswaId;
   const cache = CacheService.getScriptCache();
-  const already = withLock_(function () {
-    if (cache.get(fk)) return true;
-    cache.put(fk, '1', 600);
+  /* Idempoten & aman diulang: bila hasil sudah ada (mis. klik ganda/ulang setelah timeout) tidak ditulis dua kali,
+     dan status peserta SELALU dipastikan 'selesai'. Penanda dicatat setelah berhasil, bukan sebelumnya. */
+  const existing = withLock_(function () {
+    const ex = readWhere_('Hasil', { ujianId: uj.id, siswaId: ps.siswaId })[0];
+    if (ex) return ex;
     appendRows_('Jawaban', jawab);
     appendRows_('Hasil', [hasil]);
-    return false;
+    return null;
   }, 45000);
-  if (already) {
-    const ex = readWhere_('Hasil', { ujianId: uj.id, siswaId: ps.siswaId })[0];
-    return ex || hasil;
-  }
+  const final = existing || hasil;
   ps.status = 'selesai';
   patchPeserta_(ps, { status: 'selesai', waktuSelesai: t, jawabanJson: '', lastActive: t });
   cache.remove(ansKey_(uj.id, ps.siswaId));
   dropStudentCache_(ps.siswaId);
-  return hasil;
+  return final;
 }
 function hasilView_(uj, h) {
   let nEsai = 0;
@@ -1263,7 +1286,7 @@ function hasilView_(uj, h) {
 function sweepExpired_(ujianId) {
   const now = Date.now();
   const ujMap = {};
-  readTable_('Ujian').forEach(function (x) { ujMap[x.id] = x; });
+  (ujianId ? readTable_('Ujian').filter(function (x) { return x.id === ujianId; }) : readTable_('Ujian')).forEach(function (x) { ujMap[x.id] = x; });
   let n = 0;
   readPeserta_(ujianId).filter(function (p) { return p.status === 'berlangsung' || p.status === 'terkunci'; }).forEach(function (p) {
     const uj = ujMap[p.ujianId];
@@ -1285,7 +1308,9 @@ function apiMonitor(token, ujianId) {
     const uj = scopedUjianById_(u, cleanId_(ujianId));
     sweepExpired_(uj.id);
     const kelasList = splitCsv_(uj.kelas);
-    const siswa = readTable_('Users').filter(function (x) { return x.role === 'siswa' && x.status === 'aktif' && kelasList.indexOf(x.kelas) >= 0; });
+    const sw = { role: 'siswa', status: 'aktif' };
+    if (kelasList.length) sw.kelas = kelasList;
+    const siswa = kelasList.length ? readWhere_('Users', sw) : [];
     const pRows = readPeserta_(uj.id);
     const pMap = {};
     pRows.forEach(function (p) { pMap[p.siswaId] = p; });
@@ -1293,7 +1318,7 @@ function apiMonitor(token, ujianId) {
     const keys = pRows.filter(function (p) { return p.status !== 'selesai'; }).map(function (p) { return ansKey_(uj.id, p.siswaId); });
     const got = keys.length ? cache.getAll(keys) : {};
     const hMap = {};
-    readTable_('Hasil').forEach(function (h) { if (h.ujianId === uj.id) hMap[h.siswaId] = h; });
+    readWhere_('Hasil', { ujianId: uj.id }).forEach(function (h) { hMap[h.siswaId] = h; });
     const total = splitCsv_(uj.soalIds).length;
     const rows = siswa.map(function (s) {
       const p = pMap[s.id];
@@ -1350,9 +1375,10 @@ function apiPesertaAksi(token, ujianId, siswaId, aksi) {
       return { bonus: ps.bonus };
     }
     if (aksi === 'akhiri') {
-      if (p.status === 'selesai') throw new Error('Siswa sudah selesai.');
-      finalize_(uj, ps, loadAnswers_(ps), p.status === 'terkunci' ? 'terkunci' : 'selesai');
-      return { status: 'selesai' };
+      if (p.status === 'selesai') return { status: 'selesai' }; // sudah selesai: anggap berhasil (aman diulang)
+      const h = finalize_(uj, ps, loadAnswers_(ps), p.status === 'terkunci' ? 'terkunci' : 'selesai');
+      invalidate_('Hasil');
+      return { status: 'selesai', skor: h && h.skor !== undefined ? h.skor : null };
     }
     if (aksi === 'reset') {
       withLock_(function () {
@@ -1410,10 +1436,30 @@ function hasilRows_(u, f) {
   });
   return out;
 }
+/** Peserta yang TERKUNCI (belum ada hasil) pada ujian dalam cakupan pengguna — agar bisa dibuka kembali dari Database Hasil. */
+function lockedRows_(u) {
+  const ujMap = {};
+  scopedUjian_(u).forEach(function (x) { ujMap[x.id] = x; });
+  const locked = readWhere_('Peserta_Ujian', { status: 'terkunci' }).filter(function (p) { return ujMap[p.ujianId]; });
+  if (!locked.length) return [];
+  const userMap = {}, mapelMap = {}, done = {};
+  readTable_('Users').forEach(function (x) { userMap[x.id] = x; });
+  readTable_('MataPelajaran').forEach(function (x) { mapelMap[x.id] = x; });
+  readTable_('Hasil').forEach(function (h) { done[h.ujianId + '|' + h.siswaId] = 1; });
+  const out = [];
+  locked.forEach(function (p) {
+    if (done[p.ujianId + '|' + p.siswaId]) return;
+    const uj = ujMap[p.ujianId], s = userMap[p.siswaId];
+    out.push({ id: 'p_' + p.id, locked: true, ujianId: uj.id, ujian: uj.nama, mapelId: uj.mapelId, mapel: mapelMap[uj.mapelId] ? mapelMap[uj.mapelId].nama : '', tahun: uj.tahun || '',
+      siswaId: p.siswaId, siswa: s ? s.nama : '(dihapus)', nis: s ? s.nis : '', kelas: s ? s.kelas : '', pelanggaran: Number(p.pelanggaran) || 0, status: 'terkunci',
+      waktuMulai: p.waktuMulai, lastActive: p.lastActive, ujianStatus: uj.status });
+  });
+  return out;
+}
 function apiHasil(token, filter) {
   return run_(function () {
     const u = auth_(token, ['admin', 'guru', 'kepsek']);
-    return { rows: hasilRows_(u, filter), serverNow: Date.now() };
+    return { rows: hasilRows_(u, filter), locked: lockedRows_(u), serverNow: Date.now() };
   });
 }
 function apiDetailHasil(token, hasilId) {
