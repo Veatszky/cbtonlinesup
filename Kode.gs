@@ -422,7 +422,8 @@ function bootstrap_(token) {
     const gAll = u.role === 'guru' ? guruAkses_(u.id) : null; let gSet = null;
     if (gAll) { const ids = Object.keys(gAll); if (ids.length) { gSet = {}; for (let i = 0; i < ids.length; i++) { if (!gAll[ids[i]].length) { gSet = null; break; } gAll[ids[i]].forEach(function (kn) { gSet[kn] = 1; }); } } }
     out.users = users.filter(function (x) { return (u.role === 'admin' || x.role === 'siswa') && (!gSet || x.role !== 'siswa' || gSet[x.kelas]); }).map(pubUser_);
-    out.ujian = scopedUjian_(u).map(function (x) { if (u.role === 'kepsek') { const c = Object.assign({}, x); c.token = ''; return c; } return x; });
+    const gmap = geoMap_();
+    out.ujian = scopedUjian_(u).map(function (x) { const c = Object.assign({}, x); c.lokasi = gmap[x.id] || null; if (u.role === 'kepsek') c.token = ''; return c; });
     if (u.role === 'admin' || u.role === 'guru') {
       out.soal = scopedSoal_(u);
       out.riwayatImpor = readTable_('RiwayatImpor').slice(-50).reverse();
@@ -439,6 +440,7 @@ function studentPack_(u) {
   const hit = cache.get('sp_' + u.id);
   if (hit) return JSON.parse(hit);
   const ujian = readTable_('Ujian').filter(function (x) { return (x.status === 'aktif' || x.status === 'ditutup') && splitCsv_(x.kelas).indexOf(u.kelas) >= 0 && (!x.tahun || !u.tahun || x.tahun === u.tahun); });
+  const gmap = geoMap_();
   const ujMap = {};
   ujian.forEach(function (x) { ujMap[x.id] = x; });
   const peserta = readPeserta_(null).filter(function (p) { return p.siswaId === u.id && ujMap[p.ujianId]; })
@@ -447,7 +449,7 @@ function studentPack_(u) {
     .map(function (h) { return hasilView_(ujMap[h.ujianId], h); });
   const pack = {
     ujian: ujian.map(function (x) {
-      return { id: x.id, nama: x.nama, mapelId: x.mapelId, mulai: x.mulai, selesai: x.selesai, durasi: x.durasi, jumlahSoal: splitCsv_(x.soalIds).length, status: x.status, tampilNilai: x.tampilNilai, batasPelanggaran: x.batasPelanggaran };
+      return { id: x.id, nama: x.nama, mapelId: x.mapelId, mulai: x.mulai, selesai: x.selesai, durasi: x.durasi, jumlahSoal: splitCsv_(x.soalIds).length, status: x.status, tampilNilai: x.tampilNilai, batasPelanggaran: x.batasPelanggaran, lokasiAktif: !!gmap[x.id], lokasiNama: gmap[x.id] ? gmap[x.id].nama : '', lokasiRadius: gmap[x.id] ? gmap[x.id].r : 0 };
     }),
     peserta: peserta, hasil: hasil
   };
@@ -743,6 +745,53 @@ function dropPkgForSoal_(soalIds) {
 function hasPeserta_(ujianId) {
   return countRows_('Peserta_Ujian', { ujianId: ujianId }) > 0;
 }
+/* ====================== LOKASI UJIAN (geofence per ujian) ======================
+   Disimpan di AppConfig dengan kunci GEO_<ujianId> berisi JSON {on,lat,lng,r,nama}
+   sehingga TIDAK mengubah skema database Supabase yang sudah dipakai. */
+function geoMap_() {
+  const m = {};
+  readTable_('AppConfig').forEach(function (r) {
+    const k = String(r.key || '').trim();
+    if (k.indexOf('GEO_') !== 0) return;
+    try { const o = JSON.parse(r.value); if (o && o.on) m[k.slice(4)] = { on: true, lat: Number(o.lat), lng: Number(o.lng), r: Number(o.r) || 100, nama: String(o.nama || '') }; } catch (e) { /* abaikan */ }
+  });
+  return m;
+}
+function geoGet_(ujianId) { return geoMap_()[ujianId] || null; }
+function geoSave_(ujianId, g) {
+  if (g === undefined) return;
+  let val;
+  if (g && g.on) {
+    const lat = Number(g.lat), lng = Number(g.lng), r = Math.round(Number(g.r));
+    if (!isFinite(lat) || lat < -90 || lat > 90 || !isFinite(lng) || lng < -180 || lng > 180) throw new Error('Koordinat lokasi ujian tidak valid. Gunakan tombol "Gunakan lokasi saya sekarang" atau isi lintang/bujur dengan benar.');
+    if (!(r >= 20 && r <= 5000)) throw new Error('Radius lokasi harus 20–5000 meter.');
+    val = JSON.stringify({ on: true, lat: lat, lng: lng, r: r, nama: str_(g.nama, 80) });
+  } else val = JSON.stringify({ on: false });
+  const key = 'GEO_' + ujianId;
+  const rows = readTable_('AppConfig', true).filter(function (x) { return String(x.key).trim() === key; });
+  if (rows.length) rows.forEach(function (x) { updateById_('AppConfig', x.id, { value: val }); });
+  else if (g && g.on) appendRows_('AppConfig', [{ id: shortId_(), key: key, value: val }]);
+  invalidate_('AppConfig');
+}
+function distM_(a1, o1, a2, o2) {
+  const R = 6371000, rad = Math.PI / 180, dA = (a2 - a1) * rad, dO = (o2 - o1) * rad;
+  const h = Math.sin(dA / 2) * Math.sin(dA / 2) + Math.cos(a1 * rad) * Math.cos(a2 * rad) * Math.sin(dO / 2) * Math.sin(dO / 2);
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+/** Lempar galat bila siswa di luar radius. 'GEO_REQUIRED' = klien perlu mengirim koordinat. */
+function geoCheck_(uj, lokasi) {
+  const g = geoGet_(uj.id);
+  if (!g) return;
+  const lat = lokasi ? Number(lokasi.lat) : NaN, lng = lokasi ? Number(lokasi.lng) : NaN, acc = lokasi ? Math.max(0, Number(lokasi.acc) || 0) : 0;
+  if (!isFinite(lat) || !isFinite(lng)) throw new Error('GEO_REQUIRED');
+  if (acc > 300) throw new Error('Akurasi lokasi perangkat terlalu rendah (±' + Math.round(acc) + ' m). Aktifkan GPS / lokasi akurasi tinggi, pastikan Anda berada di luar ruangan terbuka atau dekat jendela, lalu coba lagi.');
+  const d = distM_(lat, lng, g.lat, g.lng);
+  if (d - Math.min(acc, 100) > g.r) {
+    const jarak = d >= 1000 ? (Math.round(d / 100) / 10) + ' km' : Math.round(d) + ' m';
+    throw new Error('Lokasi Anda terlalu jauh dari lokasi ujian' + (g.nama ? ' (' + g.nama + ')' : '') + ': sekitar ' + jarak + ', batas ' + g.r + ' m. Anda tidak dapat mengerjakan ujian ini dari lokasi saat ini. Datanglah ke lokasi ujian yang ditentukan guru.');
+  }
+}
+
 function saveUjian_(u, rec) {
   const id = cleanId_(rec.id) || shortId_();
   const nama = str_(rec.nama, 120);
@@ -792,6 +841,9 @@ function saveUjian_(u, rec) {
     } else appendRows_('Ujian', [obj]);
     invalidate_('Ujian');
     cacheDelBig_('pkg_' + id);
+    geoSave_(id, rec.lokasi);
+    const gm = geoGet_(id);
+    obj.lokasi = gm ? { on: true, lat: gm.lat, lng: gm.lng, r: gm.r, nama: gm.nama } : null;
     return obj;
   });
 }
@@ -802,6 +854,8 @@ function delUjian_(u, ids) {
   ids.forEach(function (i) { idSet[i] = 1; });
   return withLock_(function () {
     ['Peserta_Ujian', 'Jawaban', 'Hasil', 'Log_Pelanggaran'].forEach(function (t) { deleteWhere_(t, { ujianId: idSet }); });
+    const geoRows = readTable_('AppConfig', true).filter(function (x) { return ids.some(function (i) { return String(x.key).trim() === 'GEO_' + i; }); });
+    if (geoRows.length) { deleteByIds_('AppConfig', geoRows.map(function (x) { return x.id; })); invalidate_('AppConfig'); }
     const n = deleteByIds_('Ujian', ids);
     ids.forEach(function (i) { cacheDelBig_('pkg_' + i); });
     invalidate_('Ujian', 'Hasil');
@@ -1142,7 +1196,7 @@ function paketUjian_(uj, ps, answers) {
     soal: soal
   };
 }
-function apiMulaiUjian(token, ujianId, kode) {
+function apiMulaiUjian(token, ujianId, kode, lokasi) {
   return run_(function () {
     const u = auth_(token, ['siswa']);
     const uj = findUjian_(cleanId_(ujianId));
@@ -1155,6 +1209,7 @@ function apiMulaiUjian(token, ujianId, kode) {
       if (now < ms_(uj.mulai)) throw new Error('Ujian belum dimulai. Silakan tunggu waktu mulai.');
       if (now >= ms_(uj.selesai)) throw new Error('Waktu ujian sudah berakhir.');
       if (String(kode || '').trim().toUpperCase() !== String(uj.token).toUpperCase()) throw new Error('Token ujian salah. Periksa kembali token dari pengawas.');
+      geoCheck_(uj, lokasi);
       ps = createPeserta_(uj, u);
       dropStudentCache_(u.id);
     }
@@ -1162,6 +1217,7 @@ function apiMulaiUjian(token, ujianId, kode) {
       const h = finalize_(uj, ps, loadAnswers_(ps), 'selesai');
       return { selesai: true, hasil: hasilView_(uj, h) };
     }
+    geoCheck_(uj, lokasi); // lanjut/muat ulang ujian pun wajib berada di lokasi
     return paketUjian_(uj, ps, ps.status === 'terkunci' ? {} : loadAnswers_(ps));
   });
 }

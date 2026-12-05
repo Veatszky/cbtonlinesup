@@ -90,6 +90,7 @@ const ICONS = {
   activity: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
   star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
   wifioff: '<path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/>',
+  pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
   target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
   dash: '<path d="M5 12h14"/>'
 };
@@ -1743,12 +1744,12 @@ ACT.publishUjian = el => {
   if (!csv(u.soalIds).length) { toast('warn', 'Belum ada soal', 'Ubah ujian dan pilih soal sebelum menerbitkan.'); return; }
   saveEntity('ujian', ujianToRec(u, { status: 'aktif' }), { after: () => drawTable('ujian', true) }).then(s => ok('Ujian diterbitkan', 'Token: ' + s.token)).catch(() => { });
 };
-const ujianToRec = (u, over) => Object.assign({ id: u.id, nama: u.nama, mapelId: u.mapelId, kelas: csv(u.kelas), mulai: u.mulai, selesai: u.selesai, durasi: u.durasi, soalIds: csv(u.soalIds), acakSoal: !!u.acakSoal, acakOpsi: !!u.acakOpsi, batasPelanggaran: u.batasPelanggaran, tampilNilai: !!u.tampilNilai, status: u.status }, over || {});
+const ujianToRec = (u, over) => Object.assign({ id: u.id, nama: u.nama, mapelId: u.mapelId, kelas: csv(u.kelas), mulai: u.mulai, selesai: u.selesai, durasi: u.durasi, soalIds: csv(u.soalIds), acakSoal: !!u.acakSoal, acakOpsi: !!u.acakOpsi, batasPelanggaran: u.batasPelanggaran, tampilNilai: !!u.tampilNilai, lokasi: u.lokasi ? { on: true, lat: u.lokasi.lat, lng: u.lokasi.lng, r: u.lokasi.r, nama: u.lokasi.nama || '' } : { on: false }, status: u.status }, over || {});
 
 /* ---------- Form Ujian (4 langkah) ---------- */
 function newUfDraft() {
   const s = new Date(); s.setMinutes(0, 0, 0); s.setHours(s.getHours() + 1); const e = new Date(s.getTime() + 2 * 3600000);
-  return { id: '', nama: '', mapelId: S.guruMapel.length && can('guru') ? S.guruMapel[0] : (S.mapel[0] ? S.mapel[0].id : ''), kelas: [], mulai: toLocalInput(s.toISOString()), selesai: toLocalInput(e.toISOString()), durasi: 90, soalIds: [], acakSoal: true, acakOpsi: true, batasPelanggaran: S.cfg.defaultBatas || 3, tampilNilai: true, status: 'draft', step: 1, q: '', kat: '', page: 1 };
+  return { id: '', nama: '', mapelId: S.guruMapel.length && can('guru') ? S.guruMapel[0] : (S.mapel[0] ? S.mapel[0].id : ''), kelas: [], mulai: toLocalInput(s.toISOString()), selesai: toLocalInput(e.toISOString()), durasi: 90, soalIds: [], acakSoal: true, acakOpsi: true, batasPelanggaran: S.cfg.defaultBatas || 3, tampilNilai: true, lokasi: { on: false, lat: '', lng: '', r: 100, nama: '' }, status: 'draft', step: 1, q: '', kat: '', page: 1 };
 }
 const UF_STEPS = ['Informasi Dasar', 'Pilih Soal', 'Pengaturan', 'Tinjau & Terbitkan'];
 ROUTES['ujian-form'] = {
@@ -1756,7 +1757,7 @@ ROUTES['ujian-form'] = {
   render(p) {
     if (!UI.uf) {
       const u = p.id ? ujianById(p.id) : null;
-      UI.uf = u ? Object.assign(newUfDraft(), { id: u.id, nama: u.nama, mapelId: u.mapelId, kelas: csv(u.kelas), mulai: toLocalInput(u.mulai), selesai: toLocalInput(u.selesai), durasi: u.durasi, soalIds: csv(u.soalIds), acakSoal: !!u.acakSoal, acakOpsi: !!u.acakOpsi, batasPelanggaran: u.batasPelanggaran, tampilNilai: !!u.tampilNilai, status: u.status }) : newUfDraft();
+      UI.uf = u ? Object.assign(newUfDraft(), { id: u.id, nama: u.nama, mapelId: u.mapelId, kelas: csv(u.kelas), mulai: toLocalInput(u.mulai), selesai: toLocalInput(u.selesai), durasi: u.durasi, soalIds: csv(u.soalIds), acakSoal: !!u.acakSoal, acakOpsi: !!u.acakOpsi, batasPelanggaran: u.batasPelanggaran, tampilNilai: !!u.tampilNilai, lokasi: u.lokasi ? { on: true, lat: u.lokasi.lat, lng: u.lokasi.lng, r: u.lokasi.r, nama: u.lokasi.nama || '' } : { on: false, lat: '', lng: '', r: 100, nama: '' }, status: u.status }) : newUfDraft();
     }
     const f = UI.uf;
     return pageHead(f.id ? 'Ubah Ujian' : 'Buat Ujian Baru', 'Ikuti 4 langkah singkat. Perubahan baru tersimpan saat Anda menekan tombol simpan.', '', '<a href="javascript:void(0)" data-a="nav" data-r="ujian">Ujian</a>' + ic('right', 's14') + '<span>' + (f.id ? 'Ubah' : 'Baru') + '</span>') +
@@ -1786,6 +1787,9 @@ function ufPaint() {
     const sw = (n, l, d) => '<label class="row g12" style="padding:14px;border:1px solid var(--border);border-radius:14px;cursor:pointer"><span class="switch"><input type="checkbox" name="' + n + '" data-ch="ufF" data-f="' + n + '"' + (f[n] ? ' checked' : '') + '><i></i></span><span class="grow"><b>' + l + '</b><span class="muted small" style="display:block">' + d + '</span></span></label>';
     b.innerHTML = '<h2>Pengaturan Ujian &amp; Keamanan</h2><div class="grid g2 mt16">' + sw('acakSoal', 'Acak urutan soal', 'Setiap siswa mendapat urutan berbeda; tersimpan agar tidak berubah saat dimuat ulang.') + sw('acakOpsi', 'Acak urutan opsi jawaban', 'Huruf opsi (A–E) diacak per siswa; kunci tidak pernah dikirim ke browser.') + sw('tampilNilai', 'Tampilkan nilai ke siswa', 'Jika dimatikan, siswa hanya melihat bahwa jawabannya sudah terkirim.') + '</div>' +
       '<div class="grid g2 mt16">' + fld('Batas Pelanggaran Anti-cheat', '<input class="input" type="number" min="0" max="20" name="batasPelanggaran" data-in="ufF" data-f="batasPelanggaran" value="' + esc(f.batasPelanggaran) + '">', 'Setelah mencapai batas, ujian siswa terkunci hingga pengawas membukanya. Isi 0 untuk hanya mencatat tanpa mengunci.') + '</div>' +
+      '<div class="mt16" style="padding:14px;border:1px solid var(--border);border-radius:14px"><label class="row g12" style="cursor:pointer"><span class="switch"><input type="checkbox" data-ch="ufGeoOn"' + (f.lokasi.on ? ' checked' : '') + '><i></i></span><span class="grow"><b>Batasi lokasi ujian</b><span class="muted small" style="display:block">Siswa hanya dapat memulai dan melanjutkan ujian bila berada dalam radius lokasi yang Anda tentukan. Nonaktifkan agar ujian bisa dikerjakan dari mana saja.</span></span></label>' +
+        '<div id="uf-geo" class="' + (f.lokasi.on ? '' : 'hidden') + '"><div class="grid g2 mt16">' + fld('Nama lokasi', '<input class="input" data-in="ufGeo" data-f="nama" maxlength="80" placeholder="mis. Lab Komputer SMK" value="' + esc(f.lokasi.nama) + '">') + fld('Radius (meter)', '<input class="input" type="number" min="20" max="5000" data-in="ufGeo" data-f="r" value="' + esc(f.lokasi.r) + '">', 'Disarankan 100–200 m agar siswa di dalam gedung tetap terdeteksi.') + fld('Lintang (latitude)', '<input class="input" id="uf-lat" data-in="ufGeo" data-f="lat" inputmode="decimal" placeholder="-6.200000" value="' + esc(f.lokasi.lat) + '">') + fld('Bujur (longitude)', '<input class="input" id="uf-lng" data-in="ufGeo" data-f="lng" inputmode="decimal" placeholder="106.816666" value="' + esc(f.lokasi.lng) + '">') + '</div>' +
+        '<div class="row g8 wrap mt12"><button type="button" class="btn btn-soft btn-sm" data-a="ufGeoNow">' + ic('pin', 's16') + 'Gunakan lokasi saya sekarang</button><span class="small muted" id="uf-geo-msg">Buka halaman ini dari lokasi ujian, lalu tekan tombol untuk mengisi koordinat otomatis.</span></div></div></div>' +
       '<div class="callout peach mt16">' + ic('shield', 's24') + '<div><b>Cara kerja anti-cheat</b>Mode layar penuh wajib, perpindahan tab/aplikasi atau split screen dideteksi dan dicatat di server, klik kanan/salin/tempel diblokir. Web tidak dapat mencegah split screen secara mutlak di semua merek HP, jadi pengawasan langsung tetap disarankan.</div></div>' +
       (f.id ? '<div class="callout mt16">' + ic('info') + '<div>Jika sudah ada siswa yang memulai, <b>soal, kelas, dan pengacakan</b> dikunci oleh sistem demi keadilan ujian.</div></div>' : '');
   } else {
@@ -1837,24 +1841,24 @@ function ufValidate(step, strict) {
     if (!isNaN(m) && !isNaN(s) && s <= m) err.push(['selesai', 'Waktu selesai harus setelah waktu mulai.']);
     if (!(f.durasi >= 1 && f.durasi <= 600)) err.push(['durasi', 'Durasi harus 1–600 menit.']);
   }
-  if (step === 3 || strict) { if (!(f.batasPelanggaran >= 0 && f.batasPelanggaran <= 20)) err.push(['batasPelanggaran', 'Batas harus 0–20.']); }
+  if (step === 3 || strict) { if (!(f.batasPelanggaran >= 0 && f.batasPelanggaran <= 20)) err.push(['batasPelanggaran', 'Batas harus 0–20.']); if (f.lokasi && f.lokasi.on) { const L = f.lokasi; if (!(isFinite(parseFloat(L.lat)) && Math.abs(L.lat) <= 90 && isFinite(parseFloat(L.lng)) && Math.abs(L.lng) <= 180)) err.push(['lokasi', 'Tentukan titik lokasi ujian (gunakan tombol lokasi saya atau isi koordinat).']); if (!(Number(L.r) >= 20 && Number(L.r) <= 5000)) err.push(['lokasi', 'Radius harus 20–5000 meter.']); } }
   return err;
 }
 ACT.ufNext = () => {
   const err = ufValidate(UI.uf.step);
-  if (err.length) { const b = $('#uf-body'); err.forEach(e => e[0] === 'kelas' ? toast('warn', 'Lengkapi data', e[1]) : setErr(b, e[0], e[1])); const first = err.find(e => e[0] !== 'kelas'); if (first) { const el = $('[name="' + first[0] + '"]', b); el && el.focus(); } return; }
+  if (err.length) { const b = $('#uf-body'); err.forEach(e => e[0] === 'kelas' || e[0] === 'lokasi' ? toast('warn', 'Lengkapi data', e[1]) : setErr(b, e[0], e[1])); const first = err.find(e => e[0] !== 'kelas' && e[0] !== 'lokasi'); if (first) { const el = $('[name="' + first[0] + '"]', b); el && el.focus(); } return; }
   UI.uf.step = Math.min(4, UI.uf.step + 1); ufPaint(); window.scrollTo(0, 0);
 };
 ACT.ufGo = el => { const s = +el.dataset.s; if (s < UI.uf.step) { UI.uf.step = s; ufPaint(); } else if (s === UI.uf.step + 1) ACT.ufNext(); };
 ACT.ufSave = el => {
   const f = UI.uf, status = el.dataset.st, err = ufValidate(0, true);
-  if (err.length) { UI.uf.step = 1; ufPaint(); err.forEach(e => e[0] === 'kelas' ? toast('warn', 'Lengkapi data', e[1]) : setErr($('#uf-body'), e[0], e[1])); return; }
+  if (err.length) { UI.uf.step = err.every(e => e[0] === 'lokasi') ? 3 : 1; ufPaint(); err.forEach(e => e[0] === 'kelas' || e[0] === 'lokasi' ? toast('warn', 'Lengkapi data', e[1]) : setErr($('#uf-body'), e[0], e[1])); return; }
   if (status === 'aktif' && !f.soalIds.length) { toast('warn', 'Belum ada soal', 'Pilih minimal satu soal sebelum menerbitkan.'); f.step = 2; ufPaint(); return; }
-  const rec = { id: f.id || uid(), nama: f.nama.trim(), mapelId: f.mapelId, kelas: f.kelas.slice(), mulai: fromLocalInput(f.mulai), selesai: fromLocalInput(f.selesai), durasi: Math.round(f.durasi), soalIds: f.soalIds.slice(), acakSoal: !!f.acakSoal, acakOpsi: !!f.acakOpsi, batasPelanggaran: Math.round(f.batasPelanggaran), tampilNilai: !!f.tampilNilai, status: status };
+  const rec = { id: f.id || uid(), nama: f.nama.trim(), mapelId: f.mapelId, kelas: f.kelas.slice(), mulai: fromLocalInput(f.mulai), selesai: fromLocalInput(f.selesai), durasi: Math.round(f.durasi), soalIds: f.soalIds.slice(), acakSoal: !!f.acakSoal, acakOpsi: !!f.acakOpsi, batasPelanggaran: Math.round(f.batasPelanggaran), tampilNilai: !!f.tampilNilai, lokasi: f.lokasi && f.lokasi.on ? { on: true, lat: Number(f.lokasi.lat), lng: Number(f.lokasi.lng), r: Math.round(Number(f.lokasi.r)), nama: String(f.lokasi.nama || '').trim() } : { on: false }, status: status };
   const draft = JSON.parse(JSON.stringify(f));
   const isNew = !f.id; delete UI.uf;
   saveEntity('ujian', rec, {
-    shape: (r, prev) => Object.assign({}, prev || { token: '', createdBy: S.user.id, createdAt: new Date().toISOString() }, r, { kelas: r.kelas.join(','), soalIds: r.soalIds.join(',') }),
+    shape: (r, prev) => Object.assign({}, prev || { token: '', createdBy: S.user.id, createdAt: new Date().toISOString() }, r, { kelas: r.kelas.join(','), soalIds: r.soalIds.join(','), lokasi: r.lokasi && r.lokasi.on ? r.lokasi : null }),
     rollback: () => { UI.uf = draft; go('ujian-form', { id: draft.id }, { noHist: true }); }
   }).then(s => ok(isNew ? 'Ujian dibuat' : 'Ujian disimpan', status === 'aktif' ? 'Token ujian: ' + s.token : 'Tersimpan sebagai draft.')).catch(() => { });
   go('ujian', {}, { noHist: true }); hist.length = 0;
@@ -3015,6 +3019,7 @@ ACT.sStart = el => {
     body: '<div class="info3"><div><small>DURASI</small><b>' + ic('timer', 's16') + u.durasi + ' Menit</b></div><div><small>BUTIR SOAL</small><b>' + ic('checks', 's16') + u.jumlahSoal + ' Soal</b></div><div><small>TOLERANSI</small><b>' + ic('shield', 's16') + (u.batasPelanggaran > 0 ? 'Maks. ' + u.batasPelanggaran + '×' : 'Dicatat') + '</b></div></div>' +
       '<div class="row between mt16"><b class="small upper">Token akses ujian</b><span class="small" style="color:var(--pri-t)">Dari pengawas</span></div><div class="field mt8"><input class="input token-in" id="tk" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" placeholder="• • • • • •" aria-label="Token ujian" data-in="tkIn"><div class="err-t hidden" id="tk-err" role="alert"></div></div>' +
       '<div class="callout peach mt16" style="display:block"><b class="row g8">' + ic('shield') + 'Ketentuan Integritas Ujian CBT Online</b><div class="col mt8" style="gap:10px">' + RULES.map(r => '<div class="row g12" style="align-items:flex-start"><span style="color:' + r[2] + '">' + ic(r[0], 's16') + '</span><span class="small rule">' + r[1].replace('{N}', u.batasPelanggaran || 3) + '</span></div>').join('') + '</div></div>' +
+      (u.lokasiAktif ? '<div class="callout peach mt16" style="display:block"><b class="row g8">' + ic('pin') + 'Ujian dibatasi lokasi</b><div class="small mt8">Anda harus berada di lokasi ujian' + (u.lokasiNama ? ' (' + esc(u.lokasiNama) + ')' : '') + ' dalam radius ' + u.lokasiRadius + ' m. Izinkan akses lokasi saat diminta browser dan aktifkan GPS.</div></div>' : '') + 
       '<div class="callout mt16" style="display:block"><b class="row g8">' + ic('eye') + 'Pemantauan layar aktif</b><div class="small mt8">Selama ujian berlangsung, cuplikan tampilan layar ujian Anda dikirim ke guru untuk pemantauan. Cuplikan tidak direkam dan tidak disimpan.</div></div>' +
       '<label class="chk panel mt16" style="display:flex;align-items:flex-start;padding:12px"><input type="checkbox" class="cb" id="tk-ok" style="margin-top:2px"><span class="small">Saya memahami dan bersedia mematuhi seluruh tata tertib integritas ujian CBT.</span></label>',
     foot: '<button class="btn btn-outline" style="flex:1" data-a="mClose">Batal</button><button class="btn btn-primary" style="flex:2" id="tk-go" data-a="sGo" data-id="' + u.id + '">Mulai Kerjakan Ujian ' + ic('arrowr', 's16') + '</button>'
@@ -3022,6 +3027,28 @@ ACT.sStart = el => {
 };
 INP.tkIn = el => { el.value = el.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); const e = $('#tk-err'); e && e.classList.add('hidden'); el.classList.remove('bad'); };
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target && e.target.id === 'tk') { e.preventDefault(); const b = $('#tk-go'); b && b.click(); } });
+INP.ufGeo = el => { const L = UI.uf.lokasi, k = el.dataset.f; L[k] = k === 'nama' ? el.value : (el.value === '' ? '' : (k === 'r' ? Number(el.value) : parseFloat(String(el.value).replace(',', '.')))); };
+CHG.ufGeoOn = el => { UI.uf.lokasi.on = el.checked; const g = $('#uf-geo'); g && g.classList.toggle('hidden', !el.checked); };
+function getGeo() {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('Perangkat/browser ini tidak mendukung lokasi.'));
+    navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }), e => rej(new Error(e.code === 1 ? 'Izin lokasi ditolak. Izinkan akses lokasi untuk situs ini pada pengaturan browser (ikon gembok di address bar), lalu coba lagi.' : e.code === 3 ? 'Lokasi belum terdeteksi (waktu habis). Aktifkan GPS lalu coba lagi.' : 'Lokasi tidak tersedia. Aktifkan GPS/layanan lokasi lalu coba lagi.')), { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  });
+}
+ACT.ufGeoNow = async el => {
+  const m = $('#uf-geo-msg'); el.disabled = true; if (m) m.textContent = 'Mendeteksi lokasi…';
+  try {
+    const g = await getGeo(), L = UI.uf.lokasi; L.lat = +g.lat.toFixed(6); L.lng = +g.lng.toFixed(6);
+    const a = $('#uf-lat'), b = $('#uf-lng'); if (a) a.value = L.lat; if (b) b.value = L.lng;
+    if (m) m.textContent = 'Lokasi terisi (akurasi ±' + Math.round(g.acc) + ' m).';
+  } catch (e) { if (m) m.textContent = e.message; }
+  el.disabled = false;
+};
+/** Mulai/lanjut ujian; bila ujian dibatasi lokasi, minta koordinat siswa lalu ulangi. */
+async function apiMulai(id, tk) {
+  try { return await call('apiMulaiUjian', id, tk); }
+  catch (e) { if (e.message !== 'GEO_REQUIRED') throw e; const g = await getGeo(); return await call('apiMulaiUjian', id, tk, g); }
+}
 ACT.sGo = async el => {
   const tk = $('#tk').value.trim(), er = $('#tk-err'), id = el.dataset.id;
   if (tk.length < 4) { er.textContent = 'Masukkan token ujian dari pengawas.'; er.classList.remove('hidden'); $('#tk').classList.add('bad'); $('#tk').focus(); return; }
@@ -3029,20 +3056,20 @@ ACT.sGo = async el => {
   el.disabled = true; el.innerHTML = 'Memeriksa token…';
   const fsP = reqFs();   // harus dipanggil dalam gestur klik
   try {
-    const pkg = await call('apiMulaiUjian', id, tk), fs = await fsP;
+    const pkg = await apiMulai(id, tk), fs = await fsP;
     const m = el.closest('.modal-back'); m && m._h && m._h.close();
     await beginExam(id, pkg, fs);
   } catch (e) { exitFs(); el.disabled = false; el.innerHTML = 'Mulai Kerjakan Ujian ' + ic('arrowr', 's16'); er.textContent = e.message; er.classList.remove('hidden'); $('#tk').classList.add('bad'); }
 };
 ACT.sResume = async el => {
   const id = el.dataset.id, fsP = reqFs(); el.disabled = true;
-  try { const pkg = await call('apiMulaiUjian', id, ''), fs = await fsP; await beginExam(id, pkg, fs); }
+  try { const pkg = await apiMulai(id, ''), fs = await fsP; await beginExam(id, pkg, fs); }
   catch (e) { exitFs(); el.disabled = false; fail(e, 'Tidak dapat melanjutkan'); refreshBoot(true); }
 };
 async function resumeExam(ex) {
   // Setelah muat ulang halaman: lanjutkan lewat tombol agar layar penuh dapat diminta (butuh gestur)
   try {
-    const pkg = await call('apiMulaiUjian', ex.ujianId, '');
+    const pkg = await apiMulai(ex.ujianId, '');
     if (pkg.selesai) { sess.del('exam'); await refreshBoot(true); go('s-home'); return; }
     await beginExam(ex.ujianId, pkg, !!document.fullscreenElement, true);
   } catch (e) { sess.del('exam'); }
@@ -3257,7 +3284,7 @@ function showLock() {
     if (!E || !$('#x-lock')) return;
     try {
       const r = await call('apiStatusPeserta', E.id); syncClock(r.serverNow);
-      if (r.status === 'berlangsung') { const pkg = await call('apiMulaiUjian', E.id, ''); if (pkg.selesai) { o.remove(); leaveExam(); return; } o.remove(); E.locked = false; E.pel = pkg.pelanggaran || 0; E.deadline = pkg.deadline; E.grace = Date.now() + 2500; Object.keys(pkg.answers || {}).forEach(k => { if (!E.ans[k] || (pkg.answers[k].t || 0) > (E.ans[k].t || 0)) E.ans[k] = pkg.answers[k]; }); updateViol(); examPaint(); toast('ok', 'Ujian dibuka kembali', 'Silakan lanjutkan mengerjakan.'); if (fsSupported()) fsNotice(); return; }
+      if (r.status === 'berlangsung') { const pkg = await apiMulai(E.id, ''); if (pkg.selesai) { o.remove(); leaveExam(); return; } o.remove(); E.locked = false; E.pel = pkg.pelanggaran || 0; E.deadline = pkg.deadline; E.grace = Date.now() + 2500; Object.keys(pkg.answers || {}).forEach(k => { if (!E.ans[k] || (pkg.answers[k].t || 0) > (E.ans[k].t || 0)) E.ans[k] = pkg.answers[k]; }); updateViol(); examPaint(); toast('ok', 'Ujian dibuka kembali', 'Silakan lanjutkan mengerjakan.'); if (fsSupported()) fsNotice(); return; }
       if (r.status === 'selesai') { o.remove(); leaveExam(); return; }
     } catch (e) { /* coba lagi */ }
     E && (E.t.lock = setTimeout(poll, 4000));
