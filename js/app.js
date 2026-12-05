@@ -381,7 +381,7 @@ const SYM = {
 };
 const OPN = { log: 1, ln: 1, sin: 1, cos: 1, tan: 1, cot: 1, sec: 1, csc: 1, lim: 1, max: 1, min: 1, det: 1, exp: 1, arcsin: 1, arccos: 1, arctan: 1 };
 function texLite(src) {
-  let i = 0; const s = String(src);
+  let i = 0, lastEnv = -1; const s = String(src);
   const peek = () => s[i];
   function name() { let j = i; while (j < s.length && /[a-zA-Z]/.test(s[j])) j++; if (j === i) { const c = s[i] || ''; i++; return c; } const n = s.slice(i, j); i = j; return n; }
   function group() { // baca {…} atau satu token
@@ -397,10 +397,12 @@ function texLite(src) {
     const t = s.slice(i + 1, j); i = j + 1; return t;
   }
   function command() {
-    i++; const n = name();
+    const st = i; i++; const n = name();
     if (n === 'frac' || n === 'dfrac' || n === 'tfrac') { const a = group(), b = group(); return '<span class="tl-frac"><span>' + a + '</span><span>' + b + '</span></span>'; }
     if (n === 'sqrt') { let idx = ''; if (s[i] === '[') { const j = s.indexOf(']', i); idx = '<sup>' + esc(s.slice(i + 1, j)) + '</sup>'; i = j + 1; } const b = group(); return idx + '√<span class="tl-sqrt">' + b + '</span>'; }
     if (n === 'text' || n === 'mathrm' || n === 'operatorname' || n === 'mathbf' || n === 'textbf' || n === 'mbox') { const t = esc(raw()); return n.indexOf('bf') >= 0 ? '<b>' + t + '</b>' : t; }
+    if (n === 'left' && /^\s*[\[(|{.]\s*\\begin/.test(s.slice(i))) { i++; return ''; }
+    if (n === 'right' && lastEnv >= 0 && s.slice(lastEnv, st).trim() === '' && /^\s*[\])|}.]/.test(s.slice(i))) { i++; return ''; }
     if (n === 'left' || n === 'right') { let c = s[i++] || ''; if (c === '\\') { c = s[i++] || ''; if (c === '{') return '{'; if (c === '}') return '}'; if (c === '|') return '‖'; return ''; } return c === '.' ? '' : esc(c); }
     if (n === 'overline' || n === 'bar') return '<span style="text-decoration:overline">' + group() + '</span>';
     if (n === 'vec') return group() + '⃗';
@@ -408,8 +410,8 @@ function texLite(src) {
     if (n === 'underline') return '<u>' + group() + '</u>';
     if (n === 'binom') { const a = group(), b = group(); return '<span class="tl-frac"><span>' + a + '</span><span>' + b + '</span></span>'; }
     if (n === 'begin') {
-      const env = raw(); const endTag = '\\end{' + env + '}'; const j = s.indexOf(endTag, i);
-      const body = s.slice(i, j < 0 ? s.length : j); i = j < 0 ? s.length : j + endTag.length;
+      const env = raw(); if ((env === 'array' || env === 'subarray') && s[i] === '{') group(); const endTag = '\\end{' + env + '}'; const j = s.indexOf(endTag, i);
+      const body = s.slice(i, j < 0 ? s.length : j); i = j < 0 ? s.length : j + endTag.length; lastEnv = i;
       const rows = body.split(/\\\\/).map(r => r.trim()).filter(r => r !== '').map(r => r.split('&').map(c => '<span>' + texLite(c.trim()) + '</span>'));
       const cols = Math.max.apply(null, rows.map(r => r.length).concat([1]));
       const br = env === 'pmatrix' ? 'border-radius:12px;' : env === 'vmatrix' ? 'border-radius:0;' : 'border-radius:3px;';
@@ -2628,6 +2630,7 @@ ACT.nilaiEsai = async el => {
     if (!d.items.length) { h.set(emptyState({ icon: 'checkc', title: 'Tidak ada soal esai', msg: 'Ujian ini hanya berisi soal pilihan ganda.' })); return; }
     const A = can('admin', 'guru');
     h.set('<div class="callout" style="margin-bottom:12px">' + ic('info') + '<div>Skor akhir saat ini <b>' + fScore(d.skor) + '</b> (PG ' + d.poinPG + ' + esai ' + d.poinEsai + ' dari ' + d.poinMaks + ' poin).</div></div>' + d.items.map((it, i) => '<div class="panel" style="margin-bottom:12px"><div class="row between wrap"><b>Soal ' + (i + 1) + '</b><span class="tag peach">Maks ' + it.bobot + ' poin</span></div><div class="rich mt8">' + rich(it.teks) + '</div>' + (it.gambar ? '<div class="q-img mt8"><img class="q-pic" src="' + esc(it.gambar) + '" alt="Gambar soal" referrerpolicy="no-referrer" style="max-width:100%;height:auto;cursor:zoom-in" data-a="imgZoom" data-src="' + esc(it.gambar) + '"></div>' : '') + (it.pedoman ? '<div class="callout ok mt8" style="padding:8px 12px">' + ic('checkc', 's16') + '<div class="small"><b>Pedoman</b>' + esc(it.pedoman) + '</div></div>' : '') + '<div class="mt12 small muted">Jawaban siswa</div><div class="panel mt8" style="background:var(--surface);white-space:pre-wrap">' + (esc(it.jawaban) || '<span class="muted">(tidak dijawab)</span>') + '</div><div class="row g8 mt12"><label class="label" for="es' + i + '">Nilai (0–' + it.bobot + ')</label><input class="input" id="es' + i + '" type="number" min="0" max="' + it.bobot + '" step="0.5" style="width:110px" data-sid="' + it.soalId + '" value="' + (it.nilai === null ? '' : it.nilai) + '"' + (A ? '' : ' disabled') + '></div></div>').join(''));
+    loadKatex(); upgradeMath(h.el);
     if (A) h.el.querySelector('.modal-foot').innerHTML = '<button class="btn btn-outline" data-a="mClose">Batal</button><button class="btn btn-primary" id="es-save">' + ic('check', 's16') + 'Simpan Nilai</button>';
     const sv = $('#es-save', h.el); if (sv) sv.onclick = async () => {
       const map = {}; $$('input[data-sid]', h.el).forEach(i => { if (i.value !== '') map[i.dataset.sid] = Number(i.value); });
