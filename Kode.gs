@@ -58,7 +58,7 @@ const API_ROUTES_ = {
   apiBootstrap: apiBootstrap, apiCatatImpor: apiCatatImpor, apiCatatPelanggaran: apiCatatPelanggaran, apiClearRiwayat: apiClearRiwayat,
   apiDelete: apiDelete, apiDetailHasil: apiDetailHasil, apiExportSoalUjian: apiExportSoalUjian, apiGenerateToken: apiGenerateToken,
   apiHapusDataContoh: apiHapusDataContoh, apiHasil: apiHasil, apiImporSoal: apiImporSoal, apiImporUsers: apiImporUsers, apiLogin: apiLogin,
-  apiMonitor: apiMonitor, apiMulaiUjian: apiMulaiUjian, apiNilaiEsai: apiNilaiEsai, apiPesertaAksi: apiPesertaAksi, apiPublicInfo: apiPublicInfo, apiPulse: apiPulse,
+  apiMonitor: apiMonitor, apiSnap: apiSnap, apiLive: apiLive, apiMulaiUjian: apiMulaiUjian, apiNilaiEsai: apiNilaiEsai, apiPesertaAksi: apiPesertaAksi, apiPublicInfo: apiPublicInfo, apiPulse: apiPulse,
   apiResetPin: apiResetPin, apiSalinSiswa: apiSalinSiswa, apiSave: apiSave, apiSaveConfig: apiSaveConfig, apiSelesaiUjian: apiSelesaiUjian,
   apiSimpanJawaban: apiSimpanJawaban, apiStatusPeserta: apiStatusPeserta, apiTutupUjian: apiTutupUjian, apiUbahPin: apiUbahPin,
   apiUploadGambar: apiUploadGambar, apiUploadLogo: apiUploadLogo
@@ -1301,6 +1301,51 @@ function sweepExpired_(ujianId) {
 function sweepAllExpired() { return sweepExpired_(null); }
 
 /* ======================= PEMANTAUAN & KONTROL (GURU) ====================== */
+
+/* ====================== MONITORING LIVE (cuplikan layar ujian) ======================
+   Cuplikan halaman ujian dikirim siswa berkala, HANYA disimpan di cache sementara (kedaluwarsa otomatis),
+   tidak pernah ditulis ke Supabase/Sheets/Drive. */
+const SNAP_MAX_ = 95000, SNAP_TTL_ = 90;
+function snapKey_(ujianId, siswaId) { return 'snap_' + ujianId + '_' + siswaId; }
+function apiSnap(token, ujianId, img) {
+  return run_(function () {
+    const u = auth_(token, ['siswa']);
+    const uid = cleanId_(ujianId);
+    const ps = getPeserta_(uid, u.id);
+    if (!ps || ps.status !== 'berlangsung') return { ok: false };
+    img = String(img || '');
+    if (img.indexOf('data:image/jpeg;base64,') !== 0 || img.length > SNAP_MAX_) return { ok: false };
+    CacheService.getScriptCache().put(snapKey_(uid, u.id), JSON.stringify({ i: img, t: Date.now() }), SNAP_TTL_);
+    return { ok: true };
+  });
+}
+/** known: {siswaId: waktuCuplikanYangSudahDimiliki}; gambar hanya dikirim bila lebih baru (hemat data). */
+function apiLive(token, ujianId, known) {
+  return run_(function () {
+    const u = auth_(token, ['admin', 'guru', 'kepsek']);
+    const uj = scopedUjianById_(u, cleanId_(ujianId));
+    const kelasList = splitCsv_(uj.kelas);
+    const siswa = kelasList.length ? readWhere_('Users', { role: 'siswa', status: 'aktif', kelas: kelasList }) : [];
+    const pMap = {};
+    readPeserta_(uj.id).forEach(function (p) { pMap[p.siswaId] = p; });
+    const cache = CacheService.getScriptCache();
+    const live = siswa.filter(function (s) { const p = pMap[s.id]; return p && p.status !== 'selesai'; });
+    const got = {};
+    for (let i = 0; i < live.length; i += 90) {
+      const part = cache.getAll(live.slice(i, i + 90).map(function (s) { return snapKey_(uj.id, s.id); }));
+      Object.keys(part).forEach(function (k) { got[k] = part[k]; });
+    }
+    known = known && typeof known === 'object' ? known : {};
+    const rows = live.map(function (s) {
+      const p = pMap[s.id];
+      const r = { siswaId: s.id, nama: s.nama, nis: s.nis, kelas: s.kelas, status: p.status, pelanggaran: p.pelanggaran, t: 0 };
+      const raw = got[snapKey_(uj.id, s.id)];
+      if (raw) { try { const o = JSON.parse(raw); r.t = o.t; if (Number(known[s.id]) !== o.t) r.img = o.i; } catch (e) { /* abaikan */ } }
+      return r;
+    });
+    return { ujian: { id: uj.id, nama: uj.nama, status: uj.status }, rows: rows, serverNow: Date.now() };
+  });
+}
 
 function apiMonitor(token, ujianId) {
   return run_(function () {

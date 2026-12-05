@@ -180,7 +180,7 @@ function loadBar(d) {
 /* ---------- RPC (fetch → Google Apps Script REST API, gas-pro-api) ----------
  * POST wajib text/plain agar tidak memicu CORS preflight yang ditolak GAS. */
 const NO_RETRY = { apiImporSoal: 1, apiImporUsers: 1, apiCatatImpor: 1, apiUploadGambar: 1, apiUploadLogo: 1, apiCatatPelanggaran: 1, apiPesertaAksi: 1, apiLogin: 1, apiSave: 1, apiDelete: 1, apiGenerateToken: 1 };
-const SILENT = { apiPulse: 1, apiSimpanJawaban: 1, apiStatusPeserta: 1, apiMonitor: 1, apiCatatPelanggaran: 1 };
+const SILENT = { apiPulse: 1, apiSnap: 1, apiLive: 1, apiSimpanJawaban: 1, apiStatusPeserta: 1, apiMonitor: 1, apiCatatPelanggaran: 1 };
 const SLOW = { apiExportSoalUjian: 1, apiImporSoal: 1, apiImporUsers: 1, apiUploadGambar: 1, apiUploadLogo: 1, apiHasil: 1, apiBootstrap: 1 };
 const apiUrl = () => String((window.CBT_CONFIG && window.CBT_CONFIG.GAS_URL) || '').trim();
 function rpc(fn) {
@@ -1528,7 +1528,7 @@ function navDef() {
   const main = [{ id: 'dash', t: 'Dashboard', i: 'layout' }, { id: 'ujian', t: 'Ujian', i: 'clipboard' }];
   if (A || G) main.push({ id: 'soal', t: 'Bank Soal', i: 'book', sub: [{ r: 'soal', t: 'Semua Soal' }, { r: 'impor', p: { tab: 'soal' }, t: 'Impor Soal' }, { r: 'impor', p: { tab: 'riwayat' }, t: 'Riwayat Impor' }] });
   main.push({ id: 'users', t: A ? 'Pengguna' : 'Siswa', i: 'users' }); if (A) main.push({ id: 'master', t: 'Kelas & Mapel', i: 'cap' });
-  return [['MAIN', main], ['MANAGEMENT', [{ id: 'hasil', t: 'Database Hasil', i: 'db' }, { id: 'stat', t: 'Statistik', i: 'chart' }, { id: 'laporan', t: 'Laporan', i: 'file' }]], ['SYSTEM', [{ id: 'setting', t: 'Pengaturan', i: 'settings' }, { id: 'help', t: 'Bantuan & Panduan', i: 'help' }]]];
+  return [['MAIN', main], ['MANAGEMENT', [{ id: 'live', t: 'Monitoring Live', i: 'eye' }, { id: 'hasil', t: 'Database Hasil', i: 'db' }, { id: 'stat', t: 'Statistik', i: 'chart' }, { id: 'laporan', t: 'Laporan', i: 'file' }]], ['SYSTEM', [{ id: 'setting', t: 'Pengaturan', i: 'settings' }, { id: 'help', t: 'Bantuan & Panduan', i: 'help' }]]];
 }
 function shellHtml() {
   const u = S.user;
@@ -1943,6 +1943,75 @@ function tickMon() {
 INP.monF = debounce(el => { UI.mon[el.dataset.f] = el.value; TBL.mon.key = JSON.stringify([UI.mon.q, UI.mon.kelas, UI.mon.st]); drawTable('mon'); }, 120);
 CHG.monF = el => { UI.mon[el.dataset.f] = el.value; TBL.mon.key = JSON.stringify([UI.mon.q, UI.mon.kelas, UI.mon.st]); drawTable('mon'); };
 ACT.monRefresh = () => pollMon(true);
+/* ---------- Monitoring Live: cuplikan layar ujian siswa (tidak disimpan) ---------- */
+const H2C = { state: 0 };
+function loadH2C() {
+  if (H2C.state || window.html2canvas) { H2C.state = window.html2canvas ? 2 : H2C.state; return; }
+  H2C.state = 1;
+  const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js'; sc.async = true;
+  sc.onload = () => { H2C.state = 2; }; sc.onerror = () => { H2C.state = 3; };
+  document.head.appendChild(sc);
+}
+let snapBusy = false;
+async function snapTick() {
+  if (!E || E.locked || document.hidden || snapBusy || !window.html2canvas) return;
+  snapBusy = true;
+  try {
+    const w = window.innerWidth, h = window.innerHeight, sc = Math.min(1, 380 / w);
+    const cv = await html2canvas(document.body, { x: window.scrollX, y: window.scrollY, width: w, height: h, windowWidth: w, windowHeight: h, scale: sc, useCORS: true, logging: false, backgroundColor: '#0f1222', imageTimeout: 2500, ignoreElements: el => el.id === 'x-lock' });
+    let q = .5, d = cv.toDataURL('image/jpeg', q);
+    while (d.length > 90000 && q > .2) { q -= .1; d = cv.toDataURL('image/jpeg', q); }
+    if (d.length <= 90000 && E) await call('apiSnap', E.id, d);
+  } catch (e) { /* diam: percobaan berikutnya */ }
+  finally { snapBusy = false; }
+}
+function startSnap() {
+  loadH2C();
+  if (!E) return;
+  E.t.snap = setInterval(snapTick, 8000);
+  setTimeout(snapTick, 3500);
+  if (!sess.get('snapInfo')) { sess.set('snapInfo', 1); toast('info', 'Pemantauan aktif', 'Cuplikan tampilan ujian dikirim ke guru selama ujian berlangsung dan tidak disimpan.'); }
+}
+const LV = { id: '', rows: {}, known: {}, imgs: {}, q: '', timer: 0, tick: 0, off: 0 };
+ROUTES.live = {
+  nav: 'live', noSoft: true,
+  render(p) {
+    const list = S.ujian.filter(u => ujianState(u) === 'berlangsung');
+    if (p && p.id) LV.id = p.id; else if (!list.find(u => u.id === LV.id)) LV.id = list[0] ? list[0].id : '';
+    const sel = list.length ? '<select class="select" data-ch="lvUjian" style="min-width:240px">' + list.map(u => '<option value="' + u.id + '"' + (u.id === LV.id ? ' selected' : '') + '>' + esc(u.nama) + '</option>').join('') + '</select>' : '';
+    return pageHead('Monitoring Live', 'Cuplikan tampilan layar ujian setiap siswa, diperbarui otomatis.', sel + '<span class="small muted" id="lv-sync"></span>') +
+      '<div class="callout" style="margin-bottom:14px">' + ic('shield') + '<div class="small">Cuplikan hanya tampil sementara dan <b>tidak disimpan</b>. Cuplikan berhenti ketika siswa meninggalkan halaman ujian, sehingga tanda waktu yang lama berarti siswa tidak berada di halaman ujian.</div></div>' +
+      (list.length ? '<div class="row g8 wrap" style="margin-bottom:14px"><input class="input" data-in="lvQ" placeholder="Cari nama siswa…" value="' + esc(LV.q) + '" style="max-width:280px"></div><div class="lv-grid" id="lv-grid"><div class="muted">Memuat…</div></div>' : emptyState({ icon: 'clipboard', title: 'Tidak ada ujian berlangsung', msg: 'Monitoring Live tersedia saat ada ujian yang sedang berlangsung.' }));
+  },
+  mount() { if (!LV.id) return; clearInterval(LV.timer); clearInterval(LV.tick); LV.rows = {}; LV.known = {}; LV.imgs = {}; lvPoll(); LV.timer = setInterval(() => { if (!document.hidden) lvPoll(); }, 5000); LV.tick = setInterval(lvPaint, 1000); },
+  leave() { clearInterval(LV.timer); clearInterval(LV.tick); }
+};
+let lvBusy = false;
+async function lvPoll() {
+  if (lvBusy || cur.name !== 'live' || !LV.id) return; lvBusy = true; const id = LV.id;
+  try {
+    const d = await call('apiLive', id, LV.known);
+    if (id !== LV.id || cur.name !== 'live') return;
+    LV.off = d.serverNow - Date.now(); LV.rows = {};
+    d.rows.forEach(r => { LV.rows[r.siswaId] = r; if (r.img) { LV.imgs[r.siswaId] = r.img; LV.known[r.siswaId] = r.t; } });
+    lvPaint(); const sy = $('#lv-sync'); if (sy) sy.textContent = 'Diperbarui ' + fTime(new Date());
+  } catch (e) { const sy = $('#lv-sync'); if (sy) sy.textContent = 'Terputus — mencoba lagi'; }
+  finally { lvBusy = false; }
+}
+function lvPaint() {
+  const g = $('#lv-grid'); if (!g) return;
+  const now = Date.now() + LV.off, q = LV.q.toLowerCase();
+  const rows = Object.values(LV.rows).filter(r => !q || r.nama.toLowerCase().indexOf(q) >= 0).sort((a, b) => a.kelas.localeCompare(b.kelas) || a.nama.localeCompare(b.nama));
+  if (!rows.length) { g.innerHTML = '<div class="muted">Belum ada siswa yang sedang mengerjakan.</div>'; return; }
+  g.innerHTML = rows.map(r => {
+    const age = r.t ? Math.max(0, Math.round((now - r.t) / 1000)) : -1, stale = age < 0 || age > 40, img = LV.imgs[r.siswaId];
+    return '<div class="lv-tile' + (r.status === 'terkunci' ? ' lock' : '') + '" data-a="lvZoom" data-sid="' + r.siswaId + '"><div class="lv-shot">' + (img ? '<img src="' + img + '" alt="Layar ' + esc(r.nama) + '">' : '<span class="muted small">Belum ada cuplikan</span>') + '</div><div class="lv-meta"><div class="grow"><b class="small">' + esc(r.nama) + '</b><div class="xs muted">' + esc(r.kelas) + ' · ' + (r.pelanggaran || 0) + ' pelanggaran</div></div><span class="pill ' + (r.status === 'terkunci' ? 'p-err' : stale ? 'p-warn' : 'p-ok') + '">' + (r.status === 'terkunci' ? 'Terkunci' : age < 0 ? 'Menunggu' : age > 40 ? 'Tidak aktif ' + age + ' dtk' : age + ' dtk lalu') + '</span></div></div>';
+  }).join('');
+}
+CHG.lvUjian = el => { LV.id = el.value; ROUTES.live.mount(); };
+INP.lvQ = el => { LV.q = el.value; lvPaint(); };
+ACT.lvZoom = el => { const r = LV.rows[el.dataset.sid], img = LV.imgs[el.dataset.sid]; if (!r) return; openModal({ title: r.nama, sub: r.kelas + ' · cuplikan terakhir', icon: 'eye', size: 'lg', body: img ? '<img src="' + img + '" alt="" style="width:100%;max-width:420px;display:block;margin:0 auto;border-radius:12px">' : '<div class="muted">Belum ada cuplikan.</div>', foot: '<button class="btn btn-primary" data-a="mClose">Tutup</button>' }); };
+
 /* ---------- Pratinjau soal ujian (tampilan layar siswa + kunci jawaban) ---------- */
 const PV = { id: '', list: [], i: 0, key: true };
 function pvHtml() {
@@ -2940,6 +3009,7 @@ ACT.sStart = el => {
     body: '<div class="info3"><div><small>DURASI</small><b>' + ic('timer', 's16') + u.durasi + ' Menit</b></div><div><small>BUTIR SOAL</small><b>' + ic('checks', 's16') + u.jumlahSoal + ' Soal</b></div><div><small>TOLERANSI</small><b>' + ic('shield', 's16') + (u.batasPelanggaran > 0 ? 'Maks. ' + u.batasPelanggaran + '×' : 'Dicatat') + '</b></div></div>' +
       '<div class="row between mt16"><b class="small upper">Token akses ujian</b><span class="small" style="color:var(--pri-t)">Dari pengawas</span></div><div class="field mt8"><input class="input token-in" id="tk" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" placeholder="• • • • • •" aria-label="Token ujian" data-in="tkIn"><div class="err-t hidden" id="tk-err" role="alert"></div></div>' +
       '<div class="callout peach mt16" style="display:block"><b class="row g8">' + ic('shield') + 'Ketentuan Integritas Ujian CBT Online</b><div class="col mt8" style="gap:10px">' + RULES.map(r => '<div class="row g12" style="align-items:flex-start"><span style="color:' + r[2] + '">' + ic(r[0], 's16') + '</span><span class="small rule">' + r[1].replace('{N}', u.batasPelanggaran || 3) + '</span></div>').join('') + '</div></div>' +
+      '<div class="callout mt16" style="display:block"><b class="row g8">' + ic('eye') + 'Pemantauan layar aktif</b><div class="small mt8">Selama ujian berlangsung, cuplikan tampilan layar ujian Anda dikirim ke guru untuk pemantauan. Cuplikan tidak direkam dan tidak disimpan.</div></div>' +
       '<label class="chk panel mt16" style="display:flex;align-items:flex-start;padding:12px"><input type="checkbox" class="cb" id="tk-ok" style="margin-top:2px"><span class="small">Saya memahami dan bersedia mematuhi seluruh tata tertib integritas ujian CBT.</span></label>',
     foot: '<button class="btn btn-outline" style="flex:1" data-a="mClose">Batal</button><button class="btn btn-primary" style="flex:2" id="tk-go" data-a="sGo" data-id="' + u.id + '">Mulai Kerjakan Ujian ' + ic('arrowr', 's16') + '</button>'
   });
@@ -2985,6 +3055,7 @@ async function beginExam(id, pkg, fsOk, resumed) {
   S.inExam = true; sess.set('exam', { ujianId: id });
   go('s-exam', { id: id }, { noHist: true, keep: true });
   bindExamGuards();
+  startSnap();
   E.t.tick = setInterval(examTick, 500); E.t.save = setInterval(() => flushSave(false), 6000);
   if (E.locked) showLock();
   else if (fsSupported() && !E.fs) { if (resumed || true) { fsNotice(); } }
