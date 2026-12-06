@@ -1365,7 +1365,7 @@ function applyBoot(b, fromCache) {
   if (b.user.role === 'siswa') { S.sUjian = b.ujian || []; S.sPeserta = b.peserta || []; S.sHasil = b.hasil || []; }
   else { S.users = b.users || []; S.ujian = b.ujian || []; S.soal = b.soal || []; S.riwayat = b.riwayatImpor || []; S.guruMapel = b.guruMapel || []; S.guruAkses = b.guruAkses || {}; S.dash = b.dashboard || null;
     if (can('guru')) { const mk = myKelas(); S.users = S.users.filter(u => u.role !== 'siswa' || mk.indexOf(u.kelas) >= 0); } } // guru hanya melihat siswa di kelas yang diajarnya
-  S.loaded = true;
+  S.loaded = true; if (!fromCache) S.bootAt = Date.now();
   document.title = S.cfg.appName || 'CBT Online';
   store.set('brand', { appName: S.cfg.appName, school: S.cfg.school, logo: S.cfg.logo });
   persistBoot();
@@ -1454,8 +1454,35 @@ function go(name, params, o) {
   else { mode('staff'); const v = $('#view'); v.innerHTML = r.render(cur.params); v.classList.remove('fade'); void v.offsetWidth; v.classList.add('fade'); setNav(); }
   r.mount && r.mount(cur.params);
   upgradeMath();
-  if (!o.keep) { try { window.scrollTo(0, 0); } catch (e) { /* abaikan */ } }
+  if (!o.keep) { try { window.scrollTo(0, 0); } catch (e) { /* abaikan */ } navRefresh(name); }
   closeDrawer();
+}
+/* ---------- Animasi pemuatan saat berpindah menu: menandakan data sedang/telah diperbarui (semua peran) ---------- */
+let navSeq = 0, navTimer = 0;
+const NAV_PARTS = { dash: ['ujian', 'dashboard'], ujian: ['ujian', 'dashboard'], 'ujian-form': ['ujian', 'soal'], monitor: ['ujian'], live: ['ujian'], soal: ['soal'], 'soal-form': ['soal'], impor: ['soal', 'riwayat'], users: ['users', 'guru'], master: ['kelas', 'mapel'], hasil: ['ujian'], laporan: ['ujian'], stat: ['ujian'], setting: ['cfg'] };
+const NAV_HASIL = { dash: 1, hasil: 1, laporan: 1, stat: 1 };
+function navFx() {
+  let el = $('#navfx');
+  if (!el) { el = document.createElement('div'); el.id = 'navfx'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite'); el.innerHTML = '<i class="nf-bar"></i><span class="nf-pill"><i class="nf-spin"></i><b></b></span>'; document.body.appendChild(el); }
+  return el;
+}
+function navShow(state, text) { const el = navFx(); el.dataset.s = state; el.querySelector('b').textContent = text; }
+async function navRefresh(name) {
+  if (!S.user || name === 's-exam' || S.inExam) return;
+  const my = ++navSeq; clearTimeout(navTimer);
+  navShow('load', 'Memperbarui data…');
+  const t0 = Date.now(), jobs = [], fresh = S.bootAt && t0 - S.bootAt < 2500; // data baru saja dimuat (mis. setelah masuk)
+  if (fresh) { /* tidak perlu memuat ulang */ } else if (S.user.role === 'siswa') jobs.push(refreshBoot(true));
+  else {
+    jobs.push(refreshBoot(true, NAV_PARTS[name] || ['ujian']));
+    if (NAV_HASIL[name]) jobs.push(loadHasil(true).then(() => { if (cur.name === name) softRefresh(); }));
+  }
+  const res = await Promise.allSettled(jobs);
+  const wait = Math.max(0, 500 - (Date.now() - t0)); if (wait) await new Promise(r => setTimeout(r, wait));
+  if (my !== navSeq) return; // sudah pindah menu lagi
+  const bad = res.some(x => x.status === 'rejected' || x.value === false);
+  navShow(bad ? 'err' : 'ok', bad ? 'Tidak dapat memperbarui — menampilkan data tersimpan' : 'Data diperbarui');
+  navTimer = setTimeout(() => { if (my === navSeq) navShow('', ''); }, bad ? 2600 : 1400);
 }
 function goBack(fallback) { const h = hist.pop(); if (h) go(h.name, h.params, { noHist: true }); else go(fallback || homeRoute(), {}, { noHist: true }); }
 const isTyping = () => { const a = document.activeElement; return a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#view,#root') && !a.closest('.modal'); };

@@ -457,3 +457,18 @@ input.rb:checked::after{content:"";width:7px;height:7px;border-radius:50%;backgr
 .qprev .opt-chip .rich{min-width:0;overflow-wrap:anywhere}
 .qprev .opt-chip .rich p{margin:0}
 .qprev .katex{font-size:1em}
+/* Animasi pemuatan antar-menu */
+#navfx{position:fixed;left:0;right:0;top:0;z-index:9999;pointer-events:none}
+#navfx .nf-bar{display:block;height:3px;width:0;opacity:0;background:linear-gradient(90deg,var(--pri,#7c5cff),#38bdf8,var(--pri,#7c5cff));background-size:200% 100%}
+#navfx[data-s="load"] .nf-bar{opacity:1;width:85%;transition:width 2.5s cubic-bezier(.1,.8,.2,1);animation:nfslide 1s linear infinite}
+#navfx[data-s="ok"] .nf-bar,#navfx[data-s="err"] .nf-bar{opacity:0;width:100%;transition:width .25s,opacity .5s .25s}
+#navfx[data-s="err"] .nf-bar{background:var(--err,#ef4444)}
+#navfx .nf-pill{position:absolute;top:12px;left:50%;transform:translate(-50%,-140%);display:inline-flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;font-size:13px;font-weight:600;background:var(--surface2,#1c2038);color:var(--text,#fff);border:1px solid var(--border,rgba(128,128,160,.3));box-shadow:0 8px 24px rgba(0,0,0,.35);transition:transform .25s ease,opacity .25s;opacity:0;max-width:92vw}
+#navfx:not([data-s=""]) .nf-pill{transform:translate(-50%,0);opacity:1}
+#navfx[data-s=""] .nf-pill{pointer-events:none}
+.nf-spin{width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:nfspin .7s linear infinite;display:inline-block}
+#navfx[data-s="ok"] .nf-spin{animation:none;border:0;width:14px;height:14px;background:var(--ok,#22c55e);clip-path:polygon(14% 52%,0 66%,38% 100%,100% 22%,86% 8%,38% 72%)}
+#navfx[data-s="err"] .nf-spin{animation:none;border:0;background:var(--err,#ef4444);clip-path:polygon(20% 0,50% 30%,80% 0,100% 20%,70% 50%,100% 80%,80% 100%,50% 70%,20% 100%,0 80%,30% 50%,0 20%)}
+@keyframes nfspin{to{transform:rotate(360deg)}}
+@keyframes nfslide{to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){#navfx .nf-bar,.nf-spin{animation:none}}
