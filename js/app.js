@@ -1839,7 +1839,8 @@ function ufPaint() {
       '<div class="grid g2 mt16">' + fld('Batas Pelanggaran Anti-cheat', '<input class="input" type="number" min="0" max="20" name="batasPelanggaran" data-in="ufF" data-f="batasPelanggaran" value="' + esc(f.batasPelanggaran) + '">', 'Setelah mencapai batas, ujian siswa terkunci hingga pengawas membukanya. Isi 0 untuk hanya mencatat tanpa mengunci.') + '</div>' +
       '<div class="mt16" style="padding:14px;border:1px solid var(--border);border-radius:14px"><label class="row g12" style="cursor:pointer"><span class="switch"><input type="checkbox" data-ch="ufGeoOn"' + (f.lokasi.on ? ' checked' : '') + '><i></i></span><span class="grow"><b>Batasi lokasi ujian</b><span class="muted small" style="display:block">Siswa hanya dapat memulai dan melanjutkan ujian bila berada dalam radius lokasi yang Anda tentukan. Nonaktifkan agar ujian bisa dikerjakan dari mana saja.</span></span></label>' +
         '<div id="uf-geo" class="' + (f.lokasi.on ? '' : 'hidden') + '"><div class="grid g2 mt16">' + fld('Nama lokasi', '<input class="input" data-in="ufGeo" data-f="nama" maxlength="80" placeholder="mis. Lab Komputer SMK" value="' + esc(f.lokasi.nama) + '">') + fld('Radius (meter)', '<input class="input" type="number" min="20" max="5000" data-in="ufGeo" data-f="r" value="' + esc(f.lokasi.r) + '">', 'Disarankan 100–200 m agar siswa di dalam gedung tetap terdeteksi.') + fld('Lintang (latitude)', '<input class="input" id="uf-lat" data-in="ufGeo" data-f="lat" inputmode="decimal" placeholder="-6.200000" value="' + esc(f.lokasi.lat) + '">') + fld('Bujur (longitude)', '<input class="input" id="uf-lng" data-in="ufGeo" data-f="lng" inputmode="decimal" placeholder="106.816666" value="' + esc(f.lokasi.lng) + '">') + '</div>' +
-        '<div class="row g8 wrap mt12"><button type="button" class="btn btn-soft btn-sm" data-a="ufGeoNow">' + ic('pin', 's16') + 'Gunakan lokasi saya sekarang</button><span class="small muted" id="uf-geo-msg">Buka halaman ini dari lokasi ujian, lalu tekan tombol untuk mengisi koordinat otomatis.</span></div></div></div>' +
+        '<div class="row g8 wrap mt12"><button type="button" class="btn btn-soft btn-sm" data-a="ufGeoNow">' + ic('pin', 's16') + 'Gunakan lokasi saya sekarang</button><span class="small muted" id="uf-geo-msg">Buka halaman ini dari lokasi ujian, lalu tekan tombol untuk mengisi koordinat otomatis.</span></div>' +
+        '<div id="uf-map" class="uf-map" aria-label="Peta lokasi ujian"><div class="uf-map-ph muted small">Memuat peta…</div></div><div class="small muted mt8">Klik peta atau seret penanda untuk menentukan titik. Lingkaran menunjukkan area siswa boleh mengerjakan ujian (radius ' + esc(f.lokasi.r || 0) + ' m).</div></div></div>' +
       '<div class="callout peach mt16">' + ic('shield', 's24') + '<div><b>Cara kerja anti-cheat</b>Mode layar penuh wajib, perpindahan tab/aplikasi atau split screen dideteksi dan dicatat di server, klik kanan/salin/tempel diblokir. Web tidak dapat mencegah split screen secara mutlak di semua merek HP, jadi pengawasan langsung tetap disarankan.</div></div>' +
       (f.id ? '<div class="callout mt16">' + ic('info') + '<div>Jika sudah ada siswa yang memulai, <b>soal, kelas, dan pengacakan</b> dikunci oleh sistem demi keadilan ujian.</div></div>' : '');
   } else {
@@ -1849,6 +1850,7 @@ function ufPaint() {
       '<div class="callout ok mt16">' + ic('key', 's24') + '<div><b>Token ujian dibuat otomatis</b>Setelah disimpan, token 6 karakter muncul di daftar ujian dan halaman pemantauan. Token dapat dibuat ulang kapan saja.</div></div>' +
       (!sl.length ? '<div class="callout warn mt16">' + ic('warn') + '<div><b>Belum ada soal dipilih</b>Anda tetap dapat menyimpan sebagai draft, tetapi belum bisa menerbitkan.</div></div>' : '');
   }
+  if (f.step === 3 && f.lokasi.on) ufMapInit();
 }
 function ufKat() { const f = UI.uf, el = $('#uf-kat'); if (!el) return; const ks = Array.from(new Set(S.soal.filter(s => s.mapelId === f.mapelId && s.kategori).map(s => s.kategori))).sort(); el.innerHTML = '<option value="">Semua kategori</option>' + ks.map(k => '<option' + (k === f.kat ? ' selected' : '') + '>' + esc(k) + '</option>').join(''); }
 function ufFkOpts() { const f = UI.uf, el = $('#uf-fk'); if (!el) return; const ks = kelasAllowed(f.mapelId); if (f.fk && ks.indexOf(f.fk) < 0) f.fk = ''; el.innerHTML = '<option value="">Semua kelas</option>' + ks.map(k => '<option' + (k === f.fk ? ' selected' : '') + '>' + esc(k) + '</option>').join(''); }
@@ -3077,8 +3079,50 @@ ACT.sStart = el => {
 };
 INP.tkIn = el => { el.value = el.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); const e = $('#tk-err'); e && e.classList.add('hidden'); el.classList.remove('bad'); };
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target && e.target.id === 'tk') { e.preventDefault(); const b = $('#tk-go'); b && b.click(); } });
-INP.ufGeo = el => { const L = UI.uf.lokasi, k = el.dataset.f; L[k] = k === 'nama' ? el.value : (el.value === '' ? '' : (k === 'r' ? Number(el.value) : parseFloat(String(el.value).replace(',', '.')))); };
-CHG.ufGeoOn = el => { UI.uf.lokasi.on = el.checked; const g = $('#uf-geo'); g && g.classList.toggle('hidden', !el.checked); };
+/* ---------- Peta lokasi ujian (Leaflet + OpenStreetMap): titik, radius, klik/seret untuk memindahkan ---------- */
+const LF = { state: 0, cbs: [] };
+function loadLeaflet(cb) {
+  if (window.L && window.L.map) return cb(true);
+  LF.cbs.push(cb); if (LF.state === 1) return; LF.state = 1;
+  const base = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
+  const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = base + 'leaflet.min.css'; document.head.appendChild(l);
+  const sc = document.createElement('script'); sc.src = base + 'leaflet.min.js'; sc.async = true;
+  sc.onload = () => { LF.state = 2; LF.cbs.splice(0).forEach(f => f(true)); };
+  sc.onerror = () => { LF.state = 0; LF.cbs.splice(0).forEach(f => f(false)); };
+  document.head.appendChild(sc);
+}
+const UFM = { map: null, mk: null, ci: null };
+function ufGeoOk() { const L = UI.uf && UI.uf.lokasi; return L && isFinite(parseFloat(L.lat)) && Math.abs(L.lat) <= 90 && isFinite(parseFloat(L.lng)) && Math.abs(L.lng) <= 180 && L.lat !== '' && L.lng !== ''; }
+function ufMapInit() {
+  const host = $('#uf-map'); if (!host) return;
+  loadLeaflet(ok => {
+    const h = $('#uf-map'); if (!h || !UI.uf || !UI.uf.lokasi.on) return;
+    if (!ok) { h.innerHTML = '<div class="uf-map-ph muted small">Peta tidak dapat dimuat (periksa koneksi internet). Koordinat tetap bisa diisi manual.</div>'; return; }
+    if (UFM.map) { try { UFM.map.remove(); } catch (e) { /* abaikan */ } UFM.map = UFM.mk = UFM.ci = null; }
+    h.innerHTML = '';
+    const L0 = UI.uf.lokasi, has = ufGeoOk(), c = has ? [+L0.lat, +L0.lng] : [-2.5, 118];
+    const m = UFM.map = L.map(h, { zoomControl: true, attributionControl: true }).setView(c, has ? 17 : 5);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(m);
+    const icon = L.divIcon({ className: 'uf-pin', html: '<svg viewBox="0 0 24 24" width="34" height="34"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" fill="#7c5cff" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="10" r="3" fill="#fff"/></svg>', iconSize: [34, 34], iconAnchor: [17, 33] });
+    UFM.mk = L.marker(c, { icon, draggable: true, opacity: has ? 1 : 0 }).addTo(m);
+    UFM.ci = L.circle(c, { radius: Number(L0.r) || 100, color: '#7c5cff', weight: 2, fillColor: '#7c5cff', fillOpacity: .18 }).addTo(m);
+    const put = ll => { const Lc = UI.uf.lokasi; Lc.lat = +ll.lat.toFixed(6); Lc.lng = +ll.lng.toFixed(6); const a = $('#uf-lat'), b = $('#uf-lng'); if (a) a.value = Lc.lat; if (b) b.value = Lc.lng; ufMapSync(false); };
+    m.on('click', e => put(e.latlng));
+    UFM.mk.on('dragend', () => put(UFM.mk.getLatLng()));
+    if (has) m.fitBounds(UFM.ci.getBounds(), { padding: [20, 20], maxZoom: 18 });
+    setTimeout(() => m.invalidateSize(), 150);
+  });
+}
+/** Samakan penanda & lingkaran dengan isi form (lintang, bujur, radius). */
+function ufMapSync(pan) {
+  if (!UFM.map || !$('#uf-map')) return;
+  const L0 = UI.uf.lokasi; if (!ufGeoOk()) return;
+  const c = [+L0.lat, +L0.lng];
+  UFM.mk.setLatLng(c); UFM.mk.setOpacity(1); UFM.ci.setLatLng(c); UFM.ci.setRadius(Number(L0.r) >= 1 ? Number(L0.r) : 100);
+  if (pan !== false) UFM.map.fitBounds(UFM.ci.getBounds(), { padding: [20, 20], maxZoom: 18 });
+}
+INP.ufGeo = el => { const L = UI.uf.lokasi, k = el.dataset.f; L[k] = k === 'nama' ? el.value : (el.value === '' ? '' : (k === 'r' ? Number(el.value) : parseFloat(String(el.value).replace(',', '.')))); if (k !== 'nama') ufMapSync(k !== 'r'); };
+CHG.ufGeoOn = el => { UI.uf.lokasi.on = el.checked; const g = $('#uf-geo'); g && g.classList.toggle('hidden', !el.checked); if (el.checked) ufMapInit(); };
 function getGeo() {
   return new Promise((res, rej) => {
     if (!navigator.geolocation) return rej(new Error('Perangkat/browser ini tidak mendukung lokasi.'));
@@ -3090,7 +3134,7 @@ ACT.ufGeoNow = async el => {
   try {
     const g = await getGeo(), L = UI.uf.lokasi; L.lat = +g.lat.toFixed(6); L.lng = +g.lng.toFixed(6);
     const a = $('#uf-lat'), b = $('#uf-lng'); if (a) a.value = L.lat; if (b) b.value = L.lng;
-    if (m) m.textContent = 'Lokasi terisi (akurasi ±' + Math.round(g.acc) + ' m).';
+    if (m) m.textContent = 'Lokasi terisi (akurasi ±' + Math.round(g.acc) + ' m).'; ufMapSync(true);
   } catch (e) { if (m) m.textContent = e.message; }
   el.disabled = false;
 };
