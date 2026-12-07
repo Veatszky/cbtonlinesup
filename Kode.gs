@@ -258,7 +258,7 @@ function verifyToken_(token) {
   if (!p || !p.uid || p.exp < Date.now()) throw new Error('AUTH:Sesi berakhir. Silakan masuk kembali.');
   return p;
 }
-function pubUser_(r) { return { id: r.id, nama: r.nama, nis: r.nis, email: r.email, role: r.role, kelas: r.kelas, status: r.status, tahun: r.tahun || '' }; }
+function pubUser_(r, jm) { return { id: r.id, nama: r.nama, nis: r.nis, email: r.email, role: r.role, kelas: r.kelas, jurusan: r.role === 'siswa' ? String((jm || jurMap_())[r.id] || '') : '', status: r.status, tahun: r.tahun || '' }; }
 /** Tahun pelajaran yang sedang aktif (mis. 2026/2027). */
 function tahunAktif_() { return String(getConfig_().TAHUN_AJARAN || '').trim(); }
 /** Validasi sesi + peran. Jalur cepat: satu cache.get() per panggilan. */
@@ -341,21 +341,123 @@ function guruMapelIds_(uid) {
 }
 /** Kelas yang diajar guru pada suatu mapel. null = tidak dibatasi (data lama / admin). */
 function guruKelasMap_(m) { try { const o = JSON.parse(m.guruKelas || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } }
+/** Aturan mengajar per guru: array lama (hanya kelas) atau {k:[kelas], j:[jurusan]}. Kosong = semua. */
+function gRule_(v) {
+  if (Array.isArray(v)) return { k: v, j: [] };
+  if (v && typeof v === 'object') return { k: Array.isArray(v.k) ? v.k : [], j: Array.isArray(v.j) ? v.j : [] };
+  return { k: [], j: [] };
+}
+function ruleCovers_(r, kelas, jur) { return (!r.k.length || r.k.indexOf(kelas) >= 0) && (!r.j.length || (!!jur && r.j.indexOf(jur) >= 0)); }
+function guruRules_(uid) {
+  const out = [];
+  readTable_('MataPelajaran').forEach(function (m) { if (splitCsv_(m.guruIds).indexOf(uid) >= 0) out.push(gRule_(guruKelasMap_(m)[uid])); });
+  return out;
+}
 function guruKelas_(u, mapelId) {
   if (u.role === 'admin') return null;
   const m = readTable_('MataPelajaran').filter(function (x) { return x.id === mapelId; })[0];
   if (!m) return [];
-  const k = guruKelasMap_(m)[u.id];
-  return Array.isArray(k) && k.length ? k : null;
+  const r = gRule_(guruKelasMap_(m)[u.id]);
+  return r.k.length ? r.k : null;
+}
+/** Jurusan yang diajar guru pada suatu mapel. null = semua jurusan. */
+function guruJur_(u, mapelId) {
+  if (u.role === 'admin') return null;
+  const m = readTable_('MataPelajaran').filter(function (x) { return x.id === mapelId; })[0];
+  if (!m) return [];
+  const r = gRule_(guruKelasMap_(m)[u.id]);
+  return r.j.length ? r.j : null;
 }
 function guruAkses_(uid) {
   const out = {};
   readTable_('MataPelajaran').forEach(function (m) {
     if (splitCsv_(m.guruIds).indexOf(uid) < 0) return;
-    const k = guruKelasMap_(m)[uid];
-    out[m.id] = Array.isArray(k) ? k : [];
+    out[m.id] = gRule_(guruKelasMap_(m)[uid]).k;
   });
   return out;
+}
+function guruJurAkses_(uid) {
+  const out = {};
+  readTable_('MataPelajaran').forEach(function (m) {
+    if (splitCsv_(m.guruIds).indexOf(uid) < 0) return;
+    out[m.id] = gRule_(guruKelasMap_(m)[uid]).j;
+  });
+  return out;
+}
+
+/* ============================== JURUSAN ====================================
+   Disimpan di AppConfig (JSON) sehingga TIDAK mengubah skema database:
+   JURUSAN = [{id,nama}] master jurusan, UJUR = {siswaId: nama jurusan}, UJJUR = {ujianId: [jurusan tujuan]}. */
+function cfgJson_(key, def, fresh) {
+  const rows = readTable_('AppConfig', !!fresh).filter(function (r) { return String(r.key).trim() === key; });
+  if (!rows.length) return def;
+  try { const o = JSON.parse(rows[0].value); return o === null || o === undefined ? def : o; } catch (e) { return def; }
+}
+/** Tanpa kunci sendiri: pemanggil WAJIB sudah memegang withLock_. */
+function cfgSetJson_(key, val) {
+  const s = JSON.stringify(val);
+  const rows = readTable_('AppConfig', true).filter(function (r) { return String(r.key).trim() === key; });
+  if (rows.length) updateById_('AppConfig', rows[0].id, { value: s });
+  else appendRows_('AppConfig', [{ id: shortId_(), key: key, value: s }]);
+  invalidate_('AppConfig');
+}
+function jurusanList_(fresh) { const l = cfgJson_('JURUSAN', [], fresh); return Array.isArray(l) ? l.filter(function (x) { return x && x.nama; }) : []; }
+function jurusanNames_() { return jurusanList_().map(function (x) { return x.nama; }); }
+function jurMap_(fresh) { const m = cfgJson_('UJUR', {}, fresh); return m && typeof m === 'object' && !Array.isArray(m) ? m : {}; }
+function ujjurMap_(fresh) { const m = cfgJson_('UJJUR', {}, fresh); return m && typeof m === 'object' && !Array.isArray(m) ? m : {}; }
+function jurSiswa_(uid) { return String(jurMap_()[uid] || ''); }
+/** Ujian terlihat bila daftar jurusan tujuan kosong (semua jurusan) atau jurusan siswa termasuk di dalamnya. */
+function jurOk_(list, jur) { return !list || !list.length || (!!jur && list.indexOf(jur) >= 0); }
+function saveJurusan_(admin, rec) {
+  const id = cleanId_(rec.id) || shortId_();
+  const nama = str_(rec.nama, 60);
+  if (!nama) throw new Error('Nama jurusan wajib diisi.');
+  if (nama.indexOf(',') >= 0) throw new Error('Nama jurusan tidak boleh mengandung koma.');
+  return withLock_(function () {
+    const list = jurusanList_(true);
+    if (list.some(function (j) { return j.id !== id && j.nama.toLowerCase() === nama.toLowerCase(); })) throw new Error('Nama jurusan sudah ada.');
+    const old = list.filter(function (j) { return j.id === id; })[0];
+    const obj = { id: id, nama: nama };
+    if (old) { list[list.indexOf(old)] = obj; } else list.push(obj);
+    if (old && old.nama !== nama) renameJurusanRefs_(old.nama, nama);
+    cfgSetJson_('JURUSAN', list);
+    invalidate_('Users', 'Ujian', 'MataPelajaran');
+    return obj;
+  });
+}
+/** Ganti nama jurusan → perbarui siswa (UJUR), ujian (UJJUR) dan aturan guru. Dipanggil di dalam lock. */
+function renameJurusanRefs_(oldName, newName) {
+  const um = jurMap_(true); let ch = false;
+  Object.keys(um).forEach(function (k) { if (um[k] === oldName) { um[k] = newName; ch = true; } });
+  if (ch) cfgSetJson_('UJUR', um);
+  const jm = ujjurMap_(true); ch = false;
+  Object.keys(jm).forEach(function (k) { if (Array.isArray(jm[k]) && jm[k].indexOf(oldName) >= 0) { jm[k] = jm[k].map(function (x) { return x === oldName ? newName : x; }); ch = true; } });
+  if (ch) cfgSetJson_('UJJUR', jm);
+  readTable_('MataPelajaran', true).forEach(function (m) {
+    const gk = guruKelasMap_(m); let c2 = false;
+    Object.keys(gk).forEach(function (g) {
+      const r = gRule_(gk[g]);
+      if (r.j.indexOf(oldName) >= 0) { gk[g] = { k: r.k, j: r.j.map(function (x) { return x === oldName ? newName : x; }) }; c2 = true; }
+    });
+    if (c2) updateById_('MataPelajaran', m.id, { guruKelas: JSON.stringify(gk) });
+  });
+}
+function delJurusan_(admin, ids) {
+  const list = jurusanList_();
+  const names = list.filter(function (j) { return ids.indexOf(j.id) >= 0; }).map(function (j) { return j.nama; });
+  if (!names.length) return { removed: 0 };
+  const um = jurMap_();
+  const nUser = Object.keys(um).filter(function (k) { return names.indexOf(um[k]) >= 0; }).length;
+  if (nUser) throw new Error('Jurusan masih dipakai oleh ' + nUser + ' siswa. Ubah jurusan siswa terlebih dahulu.');
+  const jm = ujjurMap_();
+  const idsUj = Object.keys(jm).filter(function (k) { return (jm[k] || []).some(function (x) { return names.indexOf(x) >= 0; }); });
+  if (idsUj.length) { const e = readTable_('Ujian').filter(function (x) { return x.id === idsUj[0]; })[0]; throw new Error('Jurusan masih dipakai pada ujian' + (e ? ' "' + e.nama + '"' : '') + '.'); }
+  const used = readTable_('MataPelajaran').filter(function (m) { const gk = guruKelasMap_(m); return Object.keys(gk).some(function (g) { return gRule_(gk[g]).j.some(function (x) { return names.indexOf(x) >= 0; }); }); });
+  if (used.length) throw new Error('Jurusan masih diatur pada penugasan guru di mata pelajaran "' + used[0].nama + '".');
+  return withLock_(function () {
+    cfgSetJson_('JURUSAN', jurusanList_(true).filter(function (j) { return ids.indexOf(j.id) < 0; }));
+    return { removed: names.length };
+  });
 }
 function canAccessMapel_(u, mapelId) { return u.role === 'admin' || guruMapelIds_(u.id).indexOf(mapelId) >= 0; }
 function scopedUjian_(u) {
@@ -420,16 +522,18 @@ function bootstrap_(token, parts) {
       return out;
     }
     const users = want('users') ? readTable_('Users') : [];
-    const gAll = u.role === 'guru' ? guruAkses_(u.id) : null; let gSet = null;
-    if (gAll) { const ids = Object.keys(gAll); if (ids.length) { gSet = {}; for (let i = 0; i < ids.length; i++) { if (!gAll[ids[i]].length) { gSet = null; break; } gAll[ids[i]].forEach(function (kn) { gSet[kn] = 1; }); } } }
-    if (want('users')) out.users = users.filter(function (x) { return (u.role === 'admin' || x.role === 'siswa') && (!gSet || x.role !== 'siswa' || gSet[x.kelas]); }).map(pubUser_);
+    const gRules = u.role === 'guru' ? guruRules_(u.id) : null;
+    const gFilter = gRules && gRules.length && !gRules.some(function (r) { return !r.k.length && !r.j.length; }) ? gRules : null;
+    if (want('users')) { const jm = jurMap_(); out.users = users.filter(function (x) { return (u.role === 'admin' || x.role === 'siswa') && (!gFilter || x.role !== 'siswa' || gFilter.some(function (r) { return ruleCovers_(r, x.kelas, jm[x.id]); })); }).map(function (x) { return pubUser_(x, jm); }); }
+    if (want('jurusan')) out.jurusan = jurusanList_();
     if (want('ujian')) { const gmap = geoMap_();
-    out.ujian = scopedUjian_(u).map(function (x) { const c = Object.assign({}, x); c.lokasi = gmap[x.id] || null; if (u.role === 'kepsek') c.token = ''; return c; }); }
+    const ujj = ujjurMap_();
+    out.ujian = scopedUjian_(u).map(function (x) { const c = Object.assign({}, x); c.lokasi = gmap[x.id] || null; c.jurusan = ujj[x.id] || []; if (u.role === 'kepsek') c.token = ''; return c; }); }
     if (u.role === 'admin' || u.role === 'guru') {
       if (want('soal')) out.soal = scopedSoal_(u);
       if (want('riwayat')) out.riwayatImpor = readTable_('RiwayatImpor').slice(-50).reverse();
-      if (want('guru')) { out.guruMapel = u.role === 'guru' ? guruMapelIds_(u.id) : []; out.guruAkses = u.role === 'guru' ? guruAkses_(u.id) : {}; }
-    } else if (!part) { out.soal = []; out.riwayatImpor = []; out.guruMapel = []; out.guruAkses = {}; }
+      if (want('guru')) { out.guruMapel = u.role === 'guru' ? guruMapelIds_(u.id) : []; out.guruAkses = u.role === 'guru' ? guruAkses_(u.id) : {}; out.guruJur = u.role === 'guru' ? guruJurAkses_(u.id) : {}; }
+    } else if (!part) { out.soal = []; out.riwayatImpor = []; out.guruMapel = []; out.guruAkses = {}; out.guruJur = {}; }
     if (want('dashboard')) out.dashboard = dashboard_(u, cfg);
     return out;
   })();
@@ -440,7 +544,8 @@ function studentPack_(u) {
   const cache = CacheService.getScriptCache();
   const hit = cache.get('sp_' + u.id);
   if (hit) return JSON.parse(hit);
-  const ujian = readTable_('Ujian').filter(function (x) { return (x.status === 'aktif' || x.status === 'ditutup') && splitCsv_(x.kelas).indexOf(u.kelas) >= 0 && (!x.tahun || !u.tahun || x.tahun === u.tahun); });
+  const sj = jurSiswa_(u.id), ujjm = ujjurMap_();
+  const ujian = readTable_('Ujian').filter(function (x) { return (x.status === 'aktif' || x.status === 'ditutup') && splitCsv_(x.kelas).indexOf(u.kelas) >= 0 && jurOk_(ujjm[x.id], sj) && (!x.tahun || !u.tahun || x.tahun === u.tahun); });
   const gmap = geoMap_();
   const ujMap = {};
   ujian.forEach(function (x) { ujMap[x.id] = x; });
@@ -458,6 +563,10 @@ function studentPack_(u) {
   return pack;
 }
 function dropStudentCache_(siswaId) { CacheService.getScriptCache().remove('sp_' + siswaId); }
+/** Cache paket siswa berumur 20 dtk; setelah jurusan/ujian berubah, bersihkan siswa yang terdampak. */
+function dropAllStudentCaches_() {
+  try { const ids = readTable_('Users').filter(function (x) { return x.role === 'siswa'; }).map(function (x) { return 'sp_' + x.id; }); if (ids.length) CacheService.getScriptCache().removeAll(ids.slice(0, 1000)); } catch (e) { /* abaikan */ }
+}
 
 function dashboard_(u, cfg) {
   const kkm = Number(cfg.KKM) || 75;
@@ -519,6 +628,7 @@ function apiSave(token, entity, rec) {
     switch (entity) {
       case 'users':   return saveUser_(auth_(token, ['admin']), rec);
       case 'kelas':   return saveKelas_(auth_(token, ['admin']), rec);
+      case 'jurusan': return saveJurusan_(auth_(token, ['admin']), rec);
       case 'mapel':   return saveMapel_(auth_(token, ['admin']), rec);
       case 'soal':    return saveSoal_(auth_(token, ['admin', 'guru']), rec);
       case 'ujian':   return saveUjian_(auth_(token, ['admin', 'guru']), rec);
@@ -533,6 +643,7 @@ function apiDelete(token, entity, ids) {
     switch (entity) {
       case 'users':  return delUsers_(auth_(token, ['admin']), ids);
       case 'kelas':  return delKelas_(auth_(token, ['admin']), ids);
+      case 'jurusan': return delJurusan_(auth_(token, ['admin']), ids);
       case 'mapel':  return delMapel_(auth_(token, ['admin']), ids);
       case 'soal':   return delSoal_(auth_(token, ['admin', 'guru']), ids);
       case 'ujian':  return delUjian_(auth_(token, ['admin', 'guru']), ids);
@@ -549,6 +660,8 @@ function saveUser_(admin, rec) {
   const status = rec.status === 'nonaktif' ? 'nonaktif' : 'aktif';
   const kelas = str_(rec.kelas, 40);
   const tahunRec = str_(rec.tahun, 9);
+  const jurRec = role === 'siswa' ? str_(rec.jurusan, 60) : '';
+  if (jurRec && jurusanNames_().indexOf(jurRec) < 0) throw new Error('Jurusan "' + jurRec + '" tidak ditemukan. Tambahkan dulu di menu Kelas, Mapel & Jurusan.');
   if (tahunRec && !/^\d{4}\/\d{4}$/.test(tahunRec)) throw new Error('Format tahun pelajaran tidak valid.');
   if (!nama) throw new Error('Nama wajib diisi.');
   if (!nis) throw new Error('NIS / Username wajib diisi.');
@@ -585,15 +698,26 @@ function saveUser_(admin, rec) {
     }
     if (existing) updateById_('Users', id, obj); else appendRows_('Users', [obj]);
     invalidate_('Users');
+    if (rec.jurusan !== undefined || role !== 'siswa') {
+      const um = jurMap_(true);
+      if ((um[id] || '') !== jurRec) { if (jurRec) um[id] = jurRec; else delete um[id]; cfgSetJson_('UJUR', um); }
+    }
+    dropStudentCache_(id);
     CacheService.getScriptCache().remove('usr_' + id);
-    const out = pubUser_(obj);
+    const out = pubUser_(obj, jurMap_(true));
     out.generatedPin = generatedPin;
     return out;
   });
 }
 function delUsers_(admin, ids) {
   if (ids.indexOf(admin.id) >= 0) throw new Error('Anda tidak dapat menghapus akun Anda sendiri.');
-  const n = withLock_(function () { return deleteByIds_('Users', ids); });
+  const n = withLock_(function () {
+    const r = deleteByIds_('Users', ids);
+    const um = jurMap_(true); let ch = false;
+    ids.forEach(function (i) { if (um[i] !== undefined) { delete um[i]; ch = true; } });
+    if (ch) cfgSetJson_('UJUR', um);
+    return r;
+  });
   invalidate_('Users');
   ids.forEach(function (i) { CacheService.getScriptCache().remove('usr_' + i); });
   return { removed: n };
@@ -652,7 +776,13 @@ function saveMapel_(admin, rec) {
     const kelasAll = readTable_('Kelas').map(function (k) { return k.nama; });
     let gkIn = rec.guruKelas; if (typeof gkIn === 'string') { try { gkIn = JSON.parse(gkIn); } catch (e) { gkIn = {}; } }
     const gk = {};
-    guruIds.forEach(function (g) { const l = gkIn && Array.isArray(gkIn[g]) ? gkIn[g] : []; const f = l.filter(function (k, i, a) { return kelasAll.indexOf(k) >= 0 && a.indexOf(k) === i; }); if (f.length) gk[g] = f; });
+    const jurAll = jurusanNames_();
+    const uniq = function (arr, ok) { return (Array.isArray(arr) ? arr : []).filter(function (k, i, a) { return ok.indexOf(k) >= 0 && a.indexOf(k) === i; }); };
+    guruIds.forEach(function (g) {
+      const raw = gkIn ? gkIn[g] : null; const r = gRule_(raw);
+      const f = uniq(r.k, kelasAll), j = uniq(r.j, jurAll);
+      if (j.length) gk[g] = { k: f, j: j }; else if (f.length) gk[g] = f;
+    });
     const obj = { id: id, nama: nama, guruIds: guruIds.join(','), guruKelas: JSON.stringify(gk) };
     if (list.some(function (m) { return m.id === id; })) updateById_('MataPelajaran', id, obj); else appendRows_('MataPelajaran', [obj]);
     invalidate_('MataPelajaran');
@@ -804,6 +934,10 @@ function saveUjian_(u, rec) {
   let kelas = (Array.isArray(rec.kelas) ? rec.kelas : splitCsv_(rec.kelas)).filter(function (k) { return kelasAll.indexOf(k) >= 0; });
   const allowK = guruKelas_(u, mapelId);
   if (allowK) { const bad = kelas.filter(function (k) { return allowK.indexOf(k) < 0; }); if (bad.length) throw new Error('Anda tidak mengajar kelas ' + bad.join(', ') + ' pada mata pelajaran ini.'); }
+  const jurAll = jurusanNames_();
+  let jurusan = (Array.isArray(rec.jurusan) ? rec.jurusan : splitCsv_(rec.jurusan)).filter(function (j, i, a) { return jurAll.indexOf(j) >= 0 && a.indexOf(j) === i; });
+  const allowJ = guruJur_(u, mapelId);
+  if (allowJ) { const badJ = jurusan.filter(function (j) { return allowJ.indexOf(j) < 0; }); if (badJ.length) throw new Error('Anda tidak mengajar jurusan ' + badJ.join(', ') + ' pada mata pelajaran ini.'); if (!jurusan.length) jurusan = allowJ.slice(); }
   const mulai = ms_(rec.mulai), selesai = ms_(rec.selesai);
   const durasi = Math.round(Number(rec.durasi));
   const batas = Math.round(Number(rec.batasPelanggaran));
@@ -837,12 +971,16 @@ function saveUjian_(u, rec) {
         const hilang = had.filter(function (i) { return nxt.indexOf(i) < 0; });
         if (hilang.length) throw new Error('Ujian ini sudah dikerjakan siswa, sehingga ' + hilang.length + ' soal yang sudah ada tidak dapat dilepas. Anda hanya dapat menambah soal (berlaku untuk siswa yang mulai setelah ini).');
         obj.acakSoal = existing.acakSoal; obj.acakOpsi = existing.acakOpsi; obj.kelas = existing.kelas;
+        jurusan = ujjurMap_(true)[id] || [];
       }
       updateById_('Ujian', id, obj);
     } else appendRows_('Ujian', [obj]);
     invalidate_('Ujian');
     cacheDelBig_('pkg_' + id);
     geoSave_(id, rec.lokasi);
+    { const jm = ujjurMap_(true), cur = jm[id] || []; if (cur.join('|') !== jurusan.join('|')) { if (jurusan.length) jm[id] = jurusan; else delete jm[id]; cfgSetJson_('UJJUR', jm); } }
+    obj.jurusan = jurusan;
+    dropAllStudentCaches_();
     const gm = geoGet_(id);
     obj.lokasi = gm ? { on: true, lat: gm.lat, lng: gm.lng, r: gm.r, nama: gm.nama } : null;
     return obj;
@@ -858,6 +996,7 @@ function delUjian_(u, ids) {
     const geoRows = readTable_('AppConfig', true).filter(function (x) { return ids.some(function (i) { return String(x.key).trim() === 'GEO_' + i; }); });
     if (geoRows.length) { deleteByIds_('AppConfig', geoRows.map(function (x) { return x.id; })); invalidate_('AppConfig'); }
     const n = deleteByIds_('Ujian', ids);
+    { const jm = ujjurMap_(true); let ch = false; ids.forEach(function (i) { if (jm[i] !== undefined) { delete jm[i]; ch = true; } }); if (ch) cfgSetJson_('UJJUR', jm); }
     ids.forEach(function (i) { cacheDelBig_('pkg_' + i); });
     invalidate_('Ujian', 'Hasil');
     return { removed: n };
@@ -984,8 +1123,10 @@ function apiImporUsers(token, rows, tahunImpor) {
     rows = Array.isArray(rows) ? rows.slice(0, 400) : [];
     const kelasSet = {};
     readTable_('Kelas').forEach(function (k) { kelasSet[k.nama] = 1; });
+    const jurNames = jurusanNames_();
     return withLock_(function () {
       const users = readTable_('Users', true);
+      const jurNew = {};
       const thn = /^\d{4}\/\d{4}$/.test(String(tahunImpor || '')) ? String(tahunImpor) : tahunAktif_();
       const nisSet = {}, emailSet = {};
       users.forEach(function (x) { if (x.role === 'siswa' && x.tahun !== thn) return; nisSet[String(x.nis).toLowerCase()] = 1; if (x.email) emailSet[String(x.email).toLowerCase()] = 1; });
@@ -996,6 +1137,8 @@ function apiImporUsers(token, rows, tahunImpor) {
           const nama = str_(r.nama, 80), nis = str_(r.nis, 40), email = str_(r.email, 100).toLowerCase();
           const role = ROLES.indexOf(String(r.role || 'siswa').toLowerCase()) >= 0 ? String(r.role || 'siswa').toLowerCase() : 'siswa';
           const kelas = str_(r.kelas, 40);
+          const jur = role === 'siswa' ? str_(r.jurusan, 60) : '';
+          if (jur && jurNames.indexOf(jur) < 0) throw new Error('jurusan "' + jur + '" tidak ditemukan');
           if (!nama) throw new Error('nama kosong');
           if (!nis) throw new Error('NIS/Username kosong');
           if (nisSet[nis.toLowerCase()]) throw new Error('NIS/Username "' + nis + '" sudah ada');
@@ -1003,12 +1146,14 @@ function apiImporUsers(token, rows, tahunImpor) {
           if (role === 'siswa' && !kelasSet[kelas]) throw new Error('kelas "' + kelas + '" tidak ditemukan');
           const pin = String(r.pin || '').trim() || randPin_();
           const salt = newSalt_();
-          ok.push({ id: shortId_(), nama: nama, nis: nis, email: email, pinHash: hashPin_(pin, salt), pinSalt: salt, role: role, kelas: role === 'siswa' ? kelas : '', status: 'aktif', createdAt: nowIso_(), tahun: role === 'siswa' ? thn : '' });
+          const nid = shortId_(); if (jur) jurNew[nid] = jur;
+          ok.push({ id: nid, nama: nama, nis: nis, email: email, pinHash: hashPin_(pin, salt), pinSalt: salt, role: role, kelas: role === 'siswa' ? kelas : '', status: 'aktif', createdAt: nowIso_(), tahun: role === 'siswa' ? thn : '' });
           nisSet[nis.toLowerCase()] = 1; if (email) emailSet[email] = 1;
           akun.push({ nama: nama, nis: nis, kelas: role === 'siswa' ? kelas : '', role: role, pin: pin });
         } catch (e) { errors.push({ no: no, msg: e.message }); }
       });
       if (ok.length) appendRows_('Users', ok);
+      if (Object.keys(jurNew).length) { const um = jurMap_(true); Object.keys(jurNew).forEach(function (k) { um[k] = jurNew[k]; }); cfgSetJson_('UJUR', um); }
       invalidate_('Users');
       return { ok: ok.length, gagal: errors.length, errors: errors.slice(0, 50), akun: akun };
     }, 40000);
@@ -1029,15 +1174,18 @@ function apiSalinSiswa(token, dariTahun, keTahun, mapKelas) {
       const users = readTable_('Users', true), ada = {};
       users.forEach(function (x) { if (x.role === 'siswa' && x.tahun === keTahun) ada[String(x.nis).toLowerCase()] = 1; });
       const baru = []; let lewat = 0, tanpaKelas = 0;
+      const umOld = jurMap_(true), umNew = {};
       users.forEach(function (x) {
         if (x.role !== 'siswa' || x.tahun !== dariTahun || x.status !== 'aktif') return;
         const kb = mapKelas[x.kelas];
         if (!kb) { tanpaKelas++; return; }
         if (!kelasSet[kb]) throw new Error('Kelas tujuan "' + kb + '" tidak ditemukan.');
         if (ada[String(x.nis).toLowerCase()]) { lewat++; return; }
-        baru.push({ id: shortId_(), nama: x.nama, nis: x.nis, email: x.email, pinHash: x.pinHash, pinSalt: x.pinSalt, role: 'siswa', kelas: kb, status: 'aktif', createdAt: nowIso_(), tahun: keTahun });
+        const nid = shortId_(); if (umOld[x.id]) umNew[nid] = umOld[x.id];
+        baru.push({ id: nid, nama: x.nama, nis: x.nis, email: x.email, pinHash: x.pinHash, pinSalt: x.pinSalt, role: 'siswa', kelas: kb, status: 'aktif', createdAt: nowIso_(), tahun: keTahun });
       });
       if (baru.length) appendRows_('Users', baru);
+      if (Object.keys(umNew).length) { Object.keys(umNew).forEach(function (k) { umOld[k] = umNew[k]; }); cfgSetJson_('UJUR', umOld); }
       invalidate_('Users');
       return { dibuat: baru.length, dilewati: lewat, tanpaKelas: tanpaKelas };
     }, 40000);
@@ -1203,6 +1351,7 @@ function apiMulaiUjian(token, ujianId, kode, lokasi) {
     const uj = findUjian_(cleanId_(ujianId));
     if (uj.status !== 'aktif') throw new Error('Ujian belum dibuka atau sudah ditutup oleh guru.');
     if (splitCsv_(uj.kelas).indexOf(u.kelas) < 0) throw new Error('Ujian ini tidak ditujukan untuk kelas Anda.');
+    if (!jurOk_(ujjurMap_()[uj.id], jurSiswa_(u.id))) throw new Error('Ujian ini tidak ditujukan untuk jurusan Anda.');
     const now = Date.now();
     let ps = getPeserta_(uj.id, u.id);
     if (ps && ps.status === 'selesai') throw new Error('Anda sudah menyelesaikan ujian ini.');
@@ -1382,7 +1531,8 @@ function apiLive(token, ujianId, known) {
     const u = auth_(token, ['admin', 'guru', 'kepsek']);
     const uj = scopedUjianById_(u, cleanId_(ujianId));
     const kelasList = splitCsv_(uj.kelas);
-    const siswa = kelasList.length ? readWhere_('Users', { role: 'siswa', status: 'aktif', kelas: kelasList }) : [];
+    const jT = ujjurMap_()[uj.id] || [], jmS = jurMap_();
+    const siswa = (kelasList.length ? readWhere_('Users', { role: 'siswa', status: 'aktif', kelas: kelasList }) : []).filter(function (x) { return jurOk_(jT, jmS[x.id]); });
     const pMap = {};
     readPeserta_(uj.id).forEach(function (p) { pMap[p.siswaId] = p; });
     const cache = CacheService.getScriptCache();
@@ -1412,7 +1562,8 @@ function apiMonitor(token, ujianId) {
     const kelasList = splitCsv_(uj.kelas);
     const sw = { role: 'siswa', status: 'aktif' };
     if (kelasList.length) sw.kelas = kelasList;
-    const siswa = kelasList.length ? readWhere_('Users', sw) : [];
+    const jT = ujjurMap_()[uj.id] || [], jmS = jurMap_();
+    const siswa = (kelasList.length ? readWhere_('Users', sw) : []).filter(function (x) { return jurOk_(jT, jmS[x.id]); });
     const pRows = readPeserta_(uj.id);
     const pMap = {};
     pRows.forEach(function (p) { pMap[p.siswaId] = p; });

@@ -108,7 +108,7 @@ const sess = mkStore('sessionStorage');  // token & cache boot (hilang saat tab 
 /* ---------- State ---------- */
 const S = {
   token: null, user: null, cfg: { appName: 'CBT Online', school: '', logo: '', kkm: 75, defaultBatas: 3, tahunAjaran: '', tahunList: [] },
-  kelas: [], mapel: [], users: [], ujian: [], soal: [], riwayat: [], guruMapel: [], guruAkses: {}, dash: null,
+  kelas: [], mapel: [], users: [], ujian: [], soal: [], riwayat: [], guruMapel: [], guruAkses: {}, jurusan: [], guruJur: {}, dash: null,
   hasil: null, hasilAt: 0, sUjian: [], sPeserta: [], sHasil: [], skew: 0, loaded: false
 };
 const UI = {};                 // state UI per halaman (filter, tab) agar tetap saat render ulang
@@ -145,6 +145,11 @@ const ujianById = id => S.ujian.find(u => u.id === id);
 const roleLabel = r => ({ admin: 'Administrator', guru: 'Guru', siswa: 'Siswa', kepsek: 'Kepala Sekolah' }[r] || r);
 /** Kelas yang boleh dipilih untuk suatu mapel (admin: semua; guru: kelas yang diajar, kosong = semua). */
 const kelasAllowed = mapelId => { const all = S.kelas.map(k => k.nama); if (!can('guru')) return all; const a = (S.guruAkses || {})[mapelId]; return a && a.length ? all.filter(k => a.indexOf(k) >= 0) : all; };
+/** Jurusan (master) & jurusan yang boleh dipilih untuk suatu mapel (guru: sesuai penugasan, kosong = semua). */
+const jurNames = () => (S.jurusan || []).map(j => j.nama);
+const jurAllowed = mapelId => { const all = jurNames(); if (!can('guru')) return all; const a = (S.guruJur || {})[mapelId]; return a && a.length ? all.filter(j => a.indexOf(j) >= 0) : all; };
+const jurTags = l => (Array.isArray(l) ? l : csv(l)).map(x => '<span class="tag gray">' + esc(x) + '</span>').join(' ');
+const gkRule = v => Array.isArray(v) ? { k: v, j: [] } : (v && typeof v === 'object' ? { k: Array.isArray(v.k) ? v.k : [], j: Array.isArray(v.j) ? v.j : [] } : { k: [], j: [] });
 /* Guru hanya melihat mapel yang diampunya (mapel yang sedang terpilih tetap ikut agar data lama tidak hilang) */
 const myMapel = sel => S.mapel.filter(m => !can('guru') || !S.guruMapel.length || S.guruMapel.indexOf(m.id) >= 0 || m.id === sel);
 const mapelOptions = (sel, all, onlyMine) => (all ? '<option value="">' + esc(all) + '</option>' : '') + myMapel(sel).map(m => '<option value="' + m.id + '"' + (m.id === sel ? ' selected' : '') + '>' + esc(m.nama) + '</option>').join('');
@@ -861,8 +866,8 @@ function templateSoalBlob() {
 }
 function templateUsersBlob() {
   const kl = S.kelas[0] ? S.kelas[0].nama : 'X-1';
-  return xlsxBlob([{ name: 'Pengguna', freeze: 1, widths: [28, 16, 28, 12, 12, 12], rows: [['nama', 'nis', 'email', 'role', 'kelas', 'pin'].map(H1), ['Contoh Siswa', '2024001', '', 'siswa', kl, ''], ['Contoh Guru', 'guru.contoh', 'guru@sekolah.sch.id', 'guru', '', '']] },
-  { name: 'Petunjuk', widths: [100], rows: [['PETUNJUK PENGISIAN'], ['1. role: siswa, guru, admin, atau kepsek (kosong = siswa).'], ['2. Siswa wajib memiliki kelas yang sudah terdaftar di menu Kelas & Mapel.'], ['3. PIN boleh dikosongkan: sistem membuat PIN acak 6 digit dan menampilkannya setelah impor.']] }]);
+  return xlsxBlob([{ name: 'Pengguna', freeze: 1, widths: [28, 16, 28, 12, 12, 22, 12], rows: [['nama', 'nis', 'email', 'role', 'kelas', 'jurusan', 'pin'].map(H1), ['Contoh Siswa', '2024001', '', 'siswa', kl, (S.jurusan[0] || {}).nama || '', ''], ['Contoh Guru', 'guru.contoh', 'guru@sekolah.sch.id', 'guru', '', '', '']] },
+  { name: 'Petunjuk', widths: [100], rows: [['PETUNJUK PENGISIAN'], ['1. role: siswa, guru, admin, atau kepsek (kosong = siswa).'], ['2. Siswa wajib memiliki kelas yang sudah terdaftar di menu Kelas & Mapel.'], ['3. PIN boleh dikosongkan: sistem membuat PIN acak 6 digit dan menampilkannya setelah impor.'], ['4. jurusan (opsional): isi persis dengan nama jurusan di menu Kelas, Mapel & Jurusan; kosongkan bila tidak ada.']] }]);
 }
 
 /* ==== 35-docx ==== */
@@ -1363,8 +1368,7 @@ function applyBoot(b, fromCache) {
   S.user = b.user; if (!fromCache) syncClock(b.serverNow);
   S.cfg = Object.assign(S.cfg, b.cfg || {}); S.kelas = b.kelas || []; S.mapel = b.mapel || [];
   if (b.user.role === 'siswa') { S.sUjian = b.ujian || []; S.sPeserta = b.peserta || []; S.sHasil = b.hasil || []; }
-  else { S.users = b.users || []; S.ujian = b.ujian || []; S.soal = b.soal || []; S.riwayat = b.riwayatImpor || []; S.guruMapel = b.guruMapel || []; S.guruAkses = b.guruAkses || {}; S.dash = b.dashboard || null;
-    if (can('guru')) { const mk = myKelas(); S.users = S.users.filter(u => u.role !== 'siswa' || mk.indexOf(u.kelas) >= 0); } } // guru hanya melihat siswa di kelas yang diajarnya
+  else { S.users = b.users || []; S.ujian = b.ujian || []; S.soal = b.soal || []; S.riwayat = b.riwayatImpor || []; S.guruMapel = b.guruMapel || []; S.guruAkses = b.guruAkses || {}; S.guruJur = b.guruJur || {}; S.jurusan = b.jurusan || []; S.dash = b.dashboard || null; } // server sudah menyaring siswa sesuai kelas & jurusan yang diajar guru
   S.loaded = true; if (!fromCache) S.bootAt = Date.now();
   document.title = S.cfg.appName || 'CBT Online';
   store.set('brand', { appName: S.cfg.appName, school: S.cfg.school, logo: S.cfg.logo });
@@ -1375,7 +1379,8 @@ function applyPartial(b) {
   syncClock(b.serverNow); S.user = b.user;
   if (b.cfg) { S.cfg = Object.assign(S.cfg, b.cfg); document.title = S.cfg.appName || 'CBT Online'; }
   if (b.kelas) S.kelas = b.kelas; if (b.mapel) S.mapel = b.mapel;
-  if (b.users) { S.users = b.users; if (can('guru')) { const mk = myKelas(); S.users = S.users.filter(u => u.role !== 'siswa' || mk.indexOf(u.kelas) >= 0); } }
+  if (b.users) S.users = b.users;
+  if (b.jurusan) S.jurusan = b.jurusan; if (b.guruJur) S.guruJur = b.guruJur;
   if (b.ujian) S.ujian = b.ujian; if (b.soal) S.soal = b.soal; if (b.riwayatImpor) S.riwayat = b.riwayatImpor;
   if (b.guruMapel) S.guruMapel = b.guruMapel; if (b.guruAkses) S.guruAkses = b.guruAkses; if (b.dashboard) S.dash = b.dashboard;
   persistBoot();
@@ -1384,7 +1389,7 @@ function snapBoot() {
   if (!S.user) return null;
   const b = { user: S.user, serverNow: 0, cfg: S.cfg, kelas: S.kelas, mapel: S.mapel };
   if (S.user.role === 'siswa') { b.ujian = S.sUjian; b.peserta = S.sPeserta; b.hasil = S.sHasil; }
-  else { b.users = S.users; b.ujian = S.ujian; b.soal = S.soal; b.riwayatImpor = S.riwayat; b.guruMapel = S.guruMapel; b.guruAkses = S.guruAkses; b.dashboard = S.dash; }
+  else { b.users = S.users; b.ujian = S.ujian; b.soal = S.soal; b.riwayatImpor = S.riwayat; b.guruMapel = S.guruMapel; b.guruAkses = S.guruAkses; b.guruJur = S.guruJur; b.jurusan = S.jurusan; b.dashboard = S.dash; }
   return b;
 }
 const persistBoot = debounce(() => { const b = snapBoot(); if (b) sess.set('boot', b); }, 500);
@@ -1405,7 +1410,7 @@ function ensureHasil() {
 }
 
 /* ---------- Optimistic UI: simpan & hapus entitas ---------- */
-const COLL = { ujian: 'ujian', soal: 'soal', users: 'users', kelas: 'kelas', mapel: 'mapel' };
+const COLL = { ujian: 'ujian', soal: 'soal', users: 'users', kelas: 'kelas', mapel: 'mapel', jurusan: 'jurusan' };
 async function saveEntity(entity, rec, o) {
   o = o || {}; const key = COLL[entity];
   const id = rec.id || uid(); rec = Object.assign({}, rec, { id });
@@ -1459,7 +1464,7 @@ function go(name, params, o) {
 }
 /* ---------- Animasi pemuatan saat berpindah menu: menandakan data sedang/telah diperbarui (semua peran) ---------- */
 let navSeq = 0, navTimer = 0;
-const NAV_PARTS = { dash: ['ujian', 'dashboard'], ujian: ['ujian', 'dashboard'], 'ujian-form': ['ujian', 'soal'], monitor: ['ujian'], live: ['ujian'], soal: ['soal'], 'soal-form': ['soal'], impor: ['soal', 'riwayat'], users: ['users', 'guru'], master: ['kelas', 'mapel'], hasil: ['ujian'], laporan: ['ujian'], stat: ['ujian'], setting: ['cfg'] };
+const NAV_PARTS = { dash: ['ujian', 'dashboard'], ujian: ['ujian', 'dashboard'], 'ujian-form': ['ujian', 'soal', 'jurusan', 'guru'], monitor: ['ujian'], live: ['ujian'], soal: ['soal'], 'soal-form': ['soal'], impor: ['soal', 'riwayat'], users: ['users', 'guru', 'jurusan'], master: ['kelas', 'mapel', 'jurusan', 'users'], hasil: ['ujian'], laporan: ['ujian'], stat: ['ujian'], setting: ['cfg'] };
 const NAV_HASIL = { dash: 1, hasil: 1, laporan: 1, stat: 1 };
 function navFx() {
   let el = $('#navfx');
@@ -1554,7 +1559,7 @@ async function pulse() {
     if (ch('Soal')) parts.push('soal');
     if (ch('Kelas')) parts.push('kelas', 'guru');
     if (ch('MataPelajaran')) parts.push('mapel', 'guru');
-    if (ch('AppConfig')) parts.push('cfg');
+    if (ch('AppConfig')) parts.push('cfg', 'jurusan', 'users', 'ujian', 'guru');
     if (ch('Hasil')) { parts.push('dashboard'); if (S.hasil) S.hasilAt = 0; }
     const uniq = parts.filter((x, i) => parts.indexOf(x) === i);
     if (uniq.length) await refreshBoot(true, uniq);
@@ -1584,7 +1589,7 @@ function navDef() {
   const r = S.user.role, A = r === 'admin', G = r === 'guru';
   const main = [{ id: 'dash', t: 'Dashboard', i: 'layout' }, { id: 'ujian', t: 'Ujian', i: 'clipboard' }];
   if (A || G) main.push({ id: 'soal', t: 'Bank Soal', i: 'book', sub: [{ r: 'soal', t: 'Semua Soal' }, { r: 'impor', p: { tab: 'soal' }, t: 'Impor Soal' }, { r: 'impor', p: { tab: 'riwayat' }, t: 'Riwayat Impor' }] });
-  main.push({ id: 'users', t: A ? 'Pengguna' : 'Siswa', i: 'users' }); if (A) main.push({ id: 'master', t: 'Kelas & Mapel', i: 'cap' });
+  main.push({ id: 'users', t: A ? 'Pengguna' : 'Siswa', i: 'users' }); if (A) main.push({ id: 'master', t: 'Kelas, Mapel & Jurusan', i: 'cap' });
   return [['MAIN', main], ['MANAGEMENT', [{ id: 'live', t: 'Monitoring Live', i: 'eye' }, { id: 'hasil', t: 'Database Hasil', i: 'db' }, { id: 'stat', t: 'Statistik', i: 'chart' }, { id: 'laporan', t: 'Laporan', i: 'file' }]], ['SYSTEM', [{ id: 'setting', t: 'Pengaturan', i: 'settings' }, { id: 'help', t: 'Bantuan & Panduan', i: 'help' }]]];
 }
 function shellHtml() {
@@ -1764,7 +1769,7 @@ ROUTES.ujian = {
       cols: [
         { h: 'Ujian', c: r => '<b>' + esc(r.nama) + '</b><div class="id-code">#' + esc(r.id.slice(0, 8).toUpperCase()) + '</div>' },
         { h: 'Mapel', c: r => '<span class="pill p-pri"><i class="dot"></i>' + esc(mapelName(r.mapelId)) + '</span>' },
-        { h: 'Kelas', c: r => kelasTags(r.kelas) },
+        { h: 'Kelas', c: r => kelasTags(r.kelas) + (r.jurusan && r.jurusan.length ? '<div style="margin-top:4px">' + jurTags(r.jurusan) + '</div>' : '') },
         { h: 'Jadwal', c: r => '<div class="semi">' + fDate(r.mulai) + '</div><div class="muted xs">' + fTime(r.mulai) + ' – ' + fTime(r.selesai) + '</div>' },
         { h: 'Durasi/Soal', c: r => '<span class="tnum">' + r.durasi + ' mnt<br><span class="muted xs">' + csv(r.soalIds).length + ' soal</span></span>' },
         { h: 'Token', c: r => r.token ? '<div class="row g8"><span class="token-box" style="font-size:13px;padding:4px 8px;letter-spacing:.12em">' + esc(r.token) + '</span><button class="btn-ic sm" data-a="copyToken" data-t="' + esc(r.token) + '" aria-label="Salin token">' + ic('copy', 's14') + '</button></div>' : '<span class="muted">–</span>' },
@@ -1794,12 +1799,12 @@ ACT.publishUjian = el => {
   if (!csv(u.soalIds).length) { toast('warn', 'Belum ada soal', 'Ubah ujian dan pilih soal sebelum menerbitkan.'); return; }
   saveEntity('ujian', ujianToRec(u, { status: 'aktif' }), { after: () => drawTable('ujian', true) }).then(s => ok('Ujian diterbitkan', 'Token: ' + s.token)).catch(() => { });
 };
-const ujianToRec = (u, over) => Object.assign({ id: u.id, nama: u.nama, mapelId: u.mapelId, kelas: csv(u.kelas), mulai: u.mulai, selesai: u.selesai, durasi: u.durasi, soalIds: csv(u.soalIds), acakSoal: !!u.acakSoal, acakOpsi: !!u.acakOpsi, batasPelanggaran: u.batasPelanggaran, tampilNilai: !!u.tampilNilai, lokasi: u.lokasi ? { on: true, lat: u.lokasi.lat, lng: u.lokasi.lng, r: u.lokasi.r, nama: u.lokasi.nama || '' } : { on: false }, status: u.status }, over || {});
+const ujianToRec = (u, over) => Object.assign({ id: u.id, nama: u.nama, mapelId: u.mapelId, kelas: csv(u.kelas), jurusan: Array.isArray(u.jurusan) ? u.jurusan.slice() : [], mulai: u.mulai, selesai: u.selesai, durasi: u.durasi, soalIds: csv(u.soalIds), acakSoal: !!u.acakSoal, acakOpsi: !!u.acakOpsi, batasPelanggaran: u.batasPelanggaran, tampilNilai: !!u.tampilNilai, lokasi: u.lokasi ? { on: true, lat: u.lokasi.lat, lng: u.lokasi.lng, r: u.lokasi.r, nama: u.lokasi.nama || '' } : { on: false }, status: u.status }, over || {});
 
 /* ---------- Form Ujian (4 langkah) ---------- */
 function newUfDraft() {
   const s = new Date(); s.setMinutes(0, 0, 0); s.setHours(s.getHours() + 1); const e = new Date(s.getTime() + 2 * 3600000);
-  return { id: '', nama: '', mapelId: S.guruMapel.length && can('guru') ? S.guruMapel[0] : (S.mapel[0] ? S.mapel[0].id : ''), kelas: [], mulai: toLocalInput(s.toISOString()), selesai: toLocalInput(e.toISOString()), durasi: 90, soalIds: [], acakSoal: true, acakOpsi: true, batasPelanggaran: S.cfg.defaultBatas || 3, tampilNilai: true, lokasi: { on: false, lat: '', lng: '', r: 100, nama: '' }, status: 'draft', step: 1, q: '', kat: '', page: 1 };
+  return { id: '', nama: '', mapelId: S.guruMapel.length && can('guru') ? S.guruMapel[0] : (S.mapel[0] ? S.mapel[0].id : ''), kelas: [], mulai: toLocalInput(s.toISOString()), selesai: toLocalInput(e.toISOString()), durasi: 90, soalIds: [], acakSoal: true, acakOpsi: true, batasPelanggaran: S.cfg.defaultBatas || 3, tampilNilai: true, lokasi: { on: false, lat: '', lng: '', r: 100, nama: '' }, jurusan: [], status: 'draft', step: 1, q: '', kat: '', page: 1 };
 }
 const UF_STEPS = ['Informasi Dasar', 'Pilih Soal', 'Pengaturan', 'Tinjau & Terbitkan'];
 ROUTES['ujian-form'] = {
@@ -1807,7 +1812,7 @@ ROUTES['ujian-form'] = {
   render(p) {
     if (!UI.uf) {
       const u = p.id ? ujianById(p.id) : null;
-      UI.uf = u ? Object.assign(newUfDraft(), { id: u.id, nama: u.nama, mapelId: u.mapelId, kelas: csv(u.kelas), mulai: toLocalInput(u.mulai), selesai: toLocalInput(u.selesai), durasi: u.durasi, soalIds: csv(u.soalIds), acakSoal: !!u.acakSoal, acakOpsi: !!u.acakOpsi, batasPelanggaran: u.batasPelanggaran, tampilNilai: !!u.tampilNilai, lokasi: u.lokasi ? { on: true, lat: u.lokasi.lat, lng: u.lokasi.lng, r: u.lokasi.r, nama: u.lokasi.nama || '' } : { on: false, lat: '', lng: '', r: 100, nama: '' }, status: u.status }) : newUfDraft();
+      UI.uf = u ? Object.assign(newUfDraft(), { id: u.id, nama: u.nama, mapelId: u.mapelId, kelas: csv(u.kelas), jurusan: Array.isArray(u.jurusan) ? u.jurusan.slice() : [], mulai: toLocalInput(u.mulai), selesai: toLocalInput(u.selesai), durasi: u.durasi, soalIds: csv(u.soalIds), acakSoal: !!u.acakSoal, acakOpsi: !!u.acakOpsi, batasPelanggaran: u.batasPelanggaran, tampilNilai: !!u.tampilNilai, lokasi: u.lokasi ? { on: true, lat: u.lokasi.lat, lng: u.lokasi.lng, r: u.lokasi.r, nama: u.lokasi.nama || '' } : { on: false, lat: '', lng: '', r: 100, nama: '' }, status: u.status }) : newUfDraft();
     }
     const f = UI.uf;
     return pageHead(f.id ? 'Ubah Ujian' : 'Buat Ujian Baru', 'Ikuti 4 langkah singkat. Perubahan baru tersimpan saat Anda menekan tombol simpan.', '', '<a href="javascript:void(0)" data-a="nav" data-r="ujian">Ujian</a>' + ic('right', 's14') + '<span>' + (f.id ? 'Ubah' : 'Baru') + '</span>') +
@@ -1827,7 +1832,7 @@ function ufPaint() {
   if (f.step === 1) {
     b.innerHTML = '<div class="grid g2">' + fld('Nama Ujian', '<input class="input" name="nama" data-in="ufF" data-f="nama" value="' + esc(f.nama) + '" placeholder="mis. Penilaian Akhir Semester Matematika" maxlength="120">', '', 1) +
       fld('Mata Pelajaran', '<select class="select" name="mapelId" data-ch="ufF" data-f="mapelId">' + mapelOptions(f.mapelId, '', can('guru')) + '</select>', can('guru') && S.guruMapel.length ? 'Hanya mata pelajaran yang Anda ampu.' : '', 1) + '</div>' +
-      '<div class="field mt16"><label class="label">Kelas Tujuan <span class="req">*</span></label><div class="chips" id="uf-kelas">' + kelasAllowed(f.mapelId).map(kn => '<label class="chip ' + (f.kelas.indexOf(kn) >= 0 ? 'on' : '') + '"><input type="checkbox" class="sr" data-ch="ufKelas" value="' + esc(kn) + '"' + (f.kelas.indexOf(kn) >= 0 ? ' checked' : '') + '>' + esc(kn) + '</label>').join('') + (S.kelas.length ? '' : '<span class="muted">Belum ada kelas. Admin perlu menambahkannya di menu Kelas &amp; Mapel.</span>') + '</div><div class="hint">Hanya siswa pada kelas terpilih yang melihat ujian ini.</div></div>' +
+      '<div class="field mt16"><label class="label">Kelas Tujuan <span class="req">*</span></label><div class="chips" id="uf-kelas">' + kelasAllowed(f.mapelId).map(kn => '<label class="chip ' + (f.kelas.indexOf(kn) >= 0 ? 'on' : '') + '"><input type="checkbox" class="sr" data-ch="ufKelas" value="' + esc(kn) + '"' + (f.kelas.indexOf(kn) >= 0 ? ' checked' : '') + '>' + esc(kn) + '</label>').join('') + (S.kelas.length ? '' : '<span class="muted">Belum ada kelas. Admin perlu menambahkannya di menu Kelas &amp; Mapel.</span>') + '</div><div class="hint">Hanya siswa pada kelas terpilih yang melihat ujian ini.</div></div>' + ufJurField(f) +
       '<div class="grid g3 mt16">' + fld('Waktu Mulai', '<input class="input" type="datetime-local" name="mulai" data-ch="ufF" data-f="mulai" value="' + esc(f.mulai) + '">', 'Siswa dapat memulai sejak waktu ini.', 1) + fld('Waktu Selesai', '<input class="input" type="datetime-local" name="selesai" data-ch="ufF" data-f="selesai" value="' + esc(f.selesai) + '">', 'Batas akhir siswa dapat memulai.', 1) + fld('Durasi (menit)', '<input class="input" type="number" min="1" max="600" name="durasi" data-in="ufF" data-f="durasi" value="' + esc(f.durasi) + '">', 'Dihitung sejak siswa menekan Mulai.', 1) + '</div>';
   } else if (f.step === 2) {
     b.innerHTML = '<div class="row between wrap g12"><div><h2>Pilih Soal dari Bank Soal</h2><div class="muted small">Mapel: <b>' + esc(mapelName(f.mapelId)) + '</b>. Urutan akan diacak per siswa bila pengacakan diaktifkan.</div></div><div class="row g8 wrap"><span class="pill p-pri" id="uf-cnt"></span><span class="pill p-peach" id="uf-bobot"></span></div></div>' +
@@ -1845,7 +1850,7 @@ function ufPaint() {
       (f.id ? '<div class="callout mt16">' + ic('info') + '<div>Jika sudah ada siswa yang memulai, <b>soal, kelas, dan pengacakan</b> dikunci oleh sistem demi keadilan ujian.</div></div>' : '');
   } else {
     const sl = f.soalIds.map(soalById).filter(Boolean), bob = sum(sl.map(s => s.bobot));
-    b.innerHTML = '<h2>Tinjau &amp; Terbitkan</h2><div class="grid g2 mt16"><dl class="kv"><dt>Nama ujian</dt><dd>' + esc(f.nama || '–') + '</dd><dt>Mata pelajaran</dt><dd>' + esc(mapelName(f.mapelId)) + '</dd><dt>Kelas</dt><dd>' + (f.kelas.length ? kelasTags(f.kelas.join(',')) : '–') + '</dd><dt>Jadwal</dt><dd>' + fDT(fromLocalInput(f.mulai)) + ' → ' + fDT(fromLocalInput(f.selesai)) + '</dd><dt>Durasi</dt><dd>' + esc(f.durasi) + ' menit</dd></dl>' +
+    b.innerHTML = '<h2>Tinjau &amp; Terbitkan</h2><div class="grid g2 mt16"><dl class="kv"><dt>Nama ujian</dt><dd>' + esc(f.nama || '–') + '</dd><dt>Mata pelajaran</dt><dd>' + esc(mapelName(f.mapelId)) + '</dd><dt>Kelas</dt><dd>' + (f.kelas.length ? kelasTags(f.kelas.join(',')) : '–') + '</dd>' + (S.jurusan.length ? '<dt>Jurusan</dt><dd>' + (f.jurusan.length ? jurTags(f.jurusan) : 'Semua jurusan') + '</dd>' : '') + '<dt>Jadwal</dt><dd>' + fDT(fromLocalInput(f.mulai)) + ' → ' + fDT(fromLocalInput(f.selesai)) + '</dd><dt>Durasi</dt><dd>' + esc(f.durasi) + ' menit</dd></dl>' +
       '<dl class="kv"><dt>Jumlah soal</dt><dd>' + sl.length + ' soal (' + sl.filter(s => s.jenis === 'PG').length + ' PG, ' + sl.filter(s => s.jenis === 'ESAI').length + ' esai)</dd><dt>Total bobot</dt><dd>' + fNum(bob) + ' poin</dd><dt>Acak soal / opsi</dt><dd>' + (f.acakSoal ? 'Ya' : 'Tidak') + ' / ' + (f.acakOpsi ? 'Ya' : 'Tidak') + '</dd><dt>Batas pelanggaran</dt><dd>' + (f.batasPelanggaran > 0 ? f.batasPelanggaran + '×' : 'Hanya dicatat') + '</dd><dt>Nilai ke siswa</dt><dd>' + (f.tampilNilai ? 'Ditampilkan' : 'Disembunyikan') + '</dd></dl></div>' +
       '<div class="callout ok mt16">' + ic('key', 's24') + '<div><b>Token ujian dibuat otomatis</b>Setelah disimpan, token 6 karakter muncul di daftar ujian dan halaman pemantauan. Token dapat dibuat ulang kapan saja.</div></div>' +
       (!sl.length ? '<div class="callout warn mt16">' + ic('warn') + '<div><b>Belum ada soal dipilih</b>Anda tetap dapat menyimpan sebagai draft, tetapi belum bisa menerbitkan.</div></div>' : '');
@@ -1853,6 +1858,13 @@ function ufPaint() {
   if (f.step === 3 && f.lokasi.on) ufMapInit();
 }
 function ufKat() { const f = UI.uf, el = $('#uf-kat'); if (!el) return; const ks = Array.from(new Set(S.soal.filter(s => s.mapelId === f.mapelId && s.kategori).map(s => s.kategori))).sort(); el.innerHTML = '<option value="">Semua kategori</option>' + ks.map(k => '<option' + (k === f.kat ? ' selected' : '') + '>' + esc(k) + '</option>').join(''); }
+function ufJurField(f) {
+  if (!S.jurusan.length) return '';
+  const al = jurAllowed(f.mapelId), restricted = can('guru') && ((S.guruJur || {})[f.mapelId] || []).length;
+  f.jurusan = (f.jurusan || []).filter(x => al.indexOf(x) >= 0);
+  return '<div class="field mt16"><label class="label">Jurusan Tujuan <span class="muted" style="font-weight:500">(opsional)</span></label><div class="chips" id="uf-jur">' + al.map(j => '<label class="chip ' + (f.jurusan.indexOf(j) >= 0 ? 'on' : '') + '"><input type="checkbox" class="sr" data-ch="ufJur" value="' + esc(j) + '"' + (f.jurusan.indexOf(j) >= 0 ? ' checked' : '') + '>' + esc(j) + '</label>').join('') + '</div><div class="hint">' + (restricted ? 'Kosongkan = semua jurusan yang Anda ajar. ' : 'Kosongkan = semua jurusan. ') + 'Siswa baru melihat ujian ini bila kelas <b>dan</b> jurusannya termasuk yang dipilih.</div></div>';
+}
+CHG.ufJur = el => { const f = UI.uf, v = el.value; f.jurusan = el.checked ? f.jurusan.concat(v) : f.jurusan.filter(x => x !== v); el.parentElement.classList.toggle('on', el.checked); };
 function ufFkOpts() { const f = UI.uf, el = $('#uf-fk'); if (!el) return; const ks = kelasAllowed(f.mapelId); if (f.fk && ks.indexOf(f.fk) < 0) f.fk = ''; el.innerHTML = '<option value="">Semua kelas</option>' + ks.map(k => '<option' + (k === f.fk ? ' selected' : '') + '>' + esc(k) + '</option>').join(''); }
 function ufFiltered() { const f = UI.uf, q = f.q.toLowerCase(); return S.soal.filter(s => s.mapelId === f.mapelId && (!f.fk || csv(s.kelas).indexOf(f.fk) >= 0) && (!f.fj || s.jenis === f.fj) && (!f.kelas.length || !csv(s.kelas).length || csv(s.kelas).some(k => f.kelas.indexOf(k) >= 0) || f.soalIds.indexOf(s.id) >= 0) && (!f.kat || s.kategori === f.kat) && (!q || (plainText(s.teks) + ' ' + s.kategori).toLowerCase().indexOf(q) >= 0)); }
 function ufSoalList() {
@@ -1868,7 +1880,7 @@ ACT.tblPg = (orig => el => { if (el.dataset.t === 'uf') { UI.uf.page = +el.datas
 INP.ufF = el => { const f = UI.uf; let v = el.value; if (el.dataset.f === 'durasi' || el.dataset.f === 'batasPelanggaran') v = v === '' ? '' : Number(v); f[el.dataset.f] = v; };
 CHG.ufF = el => {
   const f = UI.uf, k = el.dataset.f; f[k] = el.type === 'checkbox' ? el.checked : (k === 'durasi' || k === 'batasPelanggaran' ? Number(el.value) : el.value);
-  if (k === 'mapelId') { f.soalIds = []; f.kat = ''; f.page = 1; const al = kelasAllowed(f.mapelId); f.kelas = f.kelas.filter(x => al.indexOf(x) >= 0); ufPaint(); }
+  if (k === 'mapelId') { f.soalIds = []; f.kat = ''; f.page = 1; const al = kelasAllowed(f.mapelId); f.kelas = f.kelas.filter(x => al.indexOf(x) >= 0); const aj = jurAllowed(f.mapelId); f.jurusan = (f.jurusan || []).filter(x => aj.indexOf(x) >= 0); ufPaint(); }
   if (k === 'mulai' && fromLocalInput(f.mulai)) { const m = new Date(f.mulai).getTime(), s = new Date(f.selesai).getTime(); if (!(s > m)) { f.selesai = toLocalInput(new Date(m + 2 * 3600000).toISOString()); ufPaint(); } }
 };
 CHG.ufKelas = el => { const f = UI.uf, v = el.value; f.kelas = el.checked ? f.kelas.concat(v) : f.kelas.filter(x => x !== v); el.parentElement.classList.toggle('on', el.checked); };
@@ -1906,7 +1918,7 @@ ACT.ufSave = el => {
   const f = UI.uf, status = el.dataset.st, err = ufValidate(0, true);
   if (err.length) { UI.uf.step = err.every(e => e[0] === 'lokasi') ? 3 : 1; ufPaint(); err.forEach(e => e[0] === 'kelas' || e[0] === 'lokasi' ? toast('warn', 'Lengkapi data', e[1]) : setErr($('#uf-body'), e[0], e[1])); return; }
   if (status === 'aktif' && !f.soalIds.length) { toast('warn', 'Belum ada soal', 'Pilih minimal satu soal sebelum menerbitkan.'); f.step = 2; ufPaint(); return; }
-  const rec = { id: f.id || uid(), nama: f.nama.trim(), mapelId: f.mapelId, kelas: f.kelas.slice(), mulai: fromLocalInput(f.mulai), selesai: fromLocalInput(f.selesai), durasi: Math.round(f.durasi), soalIds: f.soalIds.slice(), acakSoal: !!f.acakSoal, acakOpsi: !!f.acakOpsi, batasPelanggaran: Math.round(f.batasPelanggaran), tampilNilai: !!f.tampilNilai, lokasi: f.lokasi && f.lokasi.on ? { on: true, lat: Number(f.lokasi.lat), lng: Number(f.lokasi.lng), r: Math.round(Number(f.lokasi.r)), nama: String(f.lokasi.nama || '').trim() } : { on: false }, status: status };
+  const rec = { id: f.id || uid(), nama: f.nama.trim(), mapelId: f.mapelId, kelas: f.kelas.slice(), jurusan: (f.jurusan || []).slice(), mulai: fromLocalInput(f.mulai), selesai: fromLocalInput(f.selesai), durasi: Math.round(f.durasi), soalIds: f.soalIds.slice(), acakSoal: !!f.acakSoal, acakOpsi: !!f.acakOpsi, batasPelanggaran: Math.round(f.batasPelanggaran), tampilNilai: !!f.tampilNilai, lokasi: f.lokasi && f.lokasi.on ? { on: true, lat: Number(f.lokasi.lat), lng: Number(f.lokasi.lng), r: Math.round(Number(f.lokasi.r)), nama: String(f.lokasi.nama || '').trim() } : { on: false }, status: status };
   const draft = JSON.parse(JSON.stringify(f));
   const isNew = !f.id; delete UI.uf;
   saveEntity('ujian', rec, {
@@ -2401,7 +2413,7 @@ ACT.sfSave = () => sfSubmit(true);
 
 /* ---------- Impor ---------- */
 const SOAL_ALIAS = { a: 'A', b: 'B', c: 'C', d: 'D', e: 'E', opsia: 'A', opsib: 'B', opsic: 'C', opsid: 'D', opsie: 'E', pertanyaan: 'teks', soal: 'teks', isisoal: 'teks', jawaban: 'kunci', kuncijawaban: 'kunci', matapelajaran: 'mapel', subjek: 'mapel', tipe: 'jenis', jenissoal: 'jenis', materi: 'kategori', url: 'gambar', urlgambar: 'gambar', poin: 'bobot', skor: 'bobot' };
-const USER_ALIAS = { namalengkap: 'nama', username: 'nis', nisusername: 'nis', peran: 'role', rombel: 'kelas', password: 'pin' };
+const USER_ALIAS = { namalengkap: 'nama', username: 'nis', nisusername: 'nis', peran: 'role', rombel: 'kelas', password: 'pin', prodi: 'jurusan', programkeahlian: 'jurusan', kompetensikeahlian: 'jurusan' };
 ROUTES.impor = {
   nav: 'soal', roles: ['admin', 'guru'],
   render(p) {
@@ -2475,7 +2487,7 @@ ACT.impGo = async () => {
 const ROLE_PILL = { admin: 'p-pri', guru: 'p-info', siswa: '', kepsek: 'p-peach' };
 function userRows() {
   const f = UI.users = UI.users || { q: '', role: '', kelas: '', st: '' }, q = f.q.toLowerCase();
-  return S.users.filter(u => (!q || (u.nama + ' ' + u.nis + ' ' + (u.email || '')).toLowerCase().indexOf(q) >= 0) && (!f.role || u.role === f.role) && (!f.kelas || u.kelas === f.kelas) && (!f.st || u.status === f.st) && (u.role !== 'siswa' || inTv(u))).sort((a, b) => a.nama.localeCompare(b.nama));
+  return S.users.filter(u => (!q || (u.nama + ' ' + u.nis + ' ' + (u.email || '')).toLowerCase().indexOf(q) >= 0) && (!f.role || u.role === f.role) && (!f.kelas || u.kelas === f.kelas) && (!f.jur || (f.jur === '__none' ? !u.jurusan : u.jurusan === f.jur)) && (!f.st || u.status === f.st) && (u.role !== 'siswa' || inTv(u))).sort((a, b) => a.nama.localeCompare(b.nama));
 }
 ROUTES.users = {
   nav: 'users', action: () => can('admin') ? { label: 'Tambah Pengguna', a: 'newUser', icon: 'userplus' } : null,
@@ -2488,7 +2500,7 @@ ROUTES.users = {
       (kosong && A ? '<div class="callout warn mt16" style="align-items:center">' + ic('info') + '<div class="grow"><b>Belum ada siswa pada ' + (tv() ? 'tahun pelajaran ' + esc(tv()) : 'tahun ini') + '</b>Salin siswa dari tahun sebelumnya (naik kelas) atau impor siswa baru.</div><button class="btn btn-primary btn-sm" data-a="usrCopy" style="flex:none">' + ic('layers', 's16') + 'Salin dari Tahun Lain</button></div>' : '') +
       '<div class="filters mt16">' + tvSelect() + '<div class="input-ic grow">' + ic('search') + '<input class="input" data-in="usrF" data-f="q" value="' + esc(f.q) + '" placeholder="Cari nama, NIS/username, atau email…" aria-label="Cari pengguna"></div>' +
       (A ? '<select class="select" style="width:auto" data-ch="usrF" data-f="role" aria-label="Filter peran"><option value="">Semua Peran</option>' + ['admin', 'guru', 'siswa', 'kepsek'].map(r => '<option value="' + r + '"' + (f.role === r ? ' selected' : '') + '>' + roleLabel(r) + '</option>').join('') + '</select>' : '') +
-      '<select class="select" style="width:auto" data-ch="usrF" data-f="kelas" aria-label="Filter kelas">' + kelasOptions(f.kelas, 'Semua Kelas') + '</select><select class="select" style="width:auto" data-ch="usrF" data-f="st" aria-label="Filter status"><option value="">Semua Status</option><option value="aktif"' + (f.st === 'aktif' ? ' selected' : '') + '>Aktif</option><option value="nonaktif"' + (f.st === 'nonaktif' ? ' selected' : '') + '>Nonaktif</option></select></div><div id="bulk-users"></div><div id="tbl-users"></div>';
+      '<select class="select" style="width:auto" data-ch="usrF" data-f="kelas" aria-label="Filter kelas">' + kelasOptions(f.kelas, 'Semua Kelas') + '</select>' + (S.jurusan.length ? '<select class="select" style="width:auto" data-ch="usrF" data-f="jur" aria-label="Filter jurusan"><option value="">Semua Jurusan</option><option value="__none"' + (f.jur === '__none' ? ' selected' : '') + '>Tanpa Jurusan</option>' + S.jurusan.map(j => '<option' + (f.jur === j.nama ? ' selected' : '') + '>' + esc(j.nama) + '</option>').join('') + '</select>' : '') + '<select class="select" style="width:auto" data-ch="usrF" data-f="st" aria-label="Filter status"><option value="">Semua Status</option><option value="aktif"' + (f.st === 'aktif' ? ' selected' : '') + '>Aktif</option><option value="nonaktif"' + (f.st === 'nonaktif' ? ' selected' : '') + '>Nonaktif</option></select></div><div id="bulk-users"></div><div id="tbl-users"></div>';
   },
   mount() {
     const A = can('admin');
@@ -2501,6 +2513,7 @@ ROUTES.users = {
         { h: 'NIS / Username', c: r => '<span class="tnum semi">' + esc(r.nis) + '</span>' },
         { h: 'Peran', c: r => '<span class="pill ' + (ROLE_PILL[r.role] || '') + '">' + roleLabel(r.role) + '</span>' },
         { h: 'Kelas', c: r => r.kelas ? '<span class="tag">' + esc(r.kelas) + '</span>' : '<span class="muted">–</span>' },
+        { h: 'Jurusan', c: r => r.jurusan ? '<span class="tag gray">' + esc(r.jurusan) + '</span>' : '<span class="muted">–</span>' },
         { h: 'Tahun Pelajaran', c: r => r.role === 'siswa' && r.tahun ? '<span class="tag gray">' + esc(r.tahun) + '</span>' : '<span class="muted">–</span>' },
         { h: 'Status', c: r => '<span class="pill ' + (r.status === 'aktif' ? 'p-ok' : '') + '"><i class="dot"></i>' + (r.status === 'aktif' ? 'Aktif' : 'Nonaktif') + '</span>' },
         A ? { h: '<div class="ta-r">Aksi</div>', c: r => '<div class="act"><button class="btn-ic sm" data-a="resetPin" data-id="' + r.id + '" title="Reset PIN" aria-label="Reset PIN">' + ic('key', 's16') + '</button><button class="btn-ic sm" data-a="editUser" data-id="' + r.id + '" title="Ubah" aria-label="Ubah">' + ic('pencil', 's16') + '</button><button class="btn-ic sm danger" data-a="delUser" data-id="' + r.id + '" title="Hapus" aria-label="Hapus">' + ic('trash', 's16') + '</button></div>' } : null
@@ -2514,17 +2527,18 @@ INP.usrF = debounce(el => { UI.users[el.dataset.f] = el.value; usrRedraw(); TBL.
 CHG.usrF = el => { UI.users[el.dataset.f] = el.value; TBL.users.key = JSON.stringify(UI.users); drawTable('users'); };
 ACT.usrExport = () => {
   const rows = userRows(); const A = can('admin');
-  downloadBlob(xlsxBlob([{ name: 'Pengguna', freeze: 1, widths: [30, 18, 28, 16, 12, 10], rows: [['Nama', 'NIS/Username', 'Email', 'Peran', 'Kelas', 'Status'].map(H1)].concat(rows.map(u => [u.nama, u.nis, u.email || '', roleLabel(u.role), u.kelas || '', u.status].map(TD))) }]), 'daftar-pengguna.xlsx');
+  downloadBlob(xlsxBlob([{ name: 'Pengguna', freeze: 1, widths: [30, 18, 28, 16, 12, 20, 10], rows: [['Nama', 'NIS/Username', 'Email', 'Peran', 'Kelas', 'Jurusan', 'Status'].map(H1)].concat(rows.map(u => [u.nama, u.nis, u.email || '', roleLabel(u.role), u.kelas || '', u.jurusan || '', u.status].map(TD))) }]), 'daftar-pengguna.xlsx');
 };
 function userForm(u) {
   const x = u || { nama: '', nis: '', email: '', role: 'siswa', kelas: S.kelas[0] ? S.kelas[0].nama : '', status: 'aktif' };
   return '<form data-form="usr" class="col" style="gap:14px" novalidate><div class="field"><label class="label" for="u-nama">Nama lengkap <span class="req">*</span></label><input class="input" id="u-nama" name="nama" value="' + esc(x.nama) + '" maxlength="80"></div>' +
     '<div class="grid g2"><div class="field"><label class="label" for="u-nis">NIS / Username <span class="req">*</span></label><input class="input" id="u-nis" name="nis" value="' + esc(x.nis) + '" maxlength="40" autocapitalize="none"></div><div class="field"><label class="label" for="u-email">Email Google (opsional)</label><input class="input" id="u-email" name="email" type="email" value="' + esc(x.email || '') + '" maxlength="100" autocapitalize="none"></div></div>' +
     '<div class="grid g2"><div class="field"><label class="label" for="u-role">Peran</label><select class="select" id="u-role" name="role" data-ch="usrRole">' + ['siswa', 'guru', 'kepsek', 'admin'].map(r => '<option value="' + r + '"' + (x.role === r ? ' selected' : '') + '>' + roleLabel(r) + '</option>').join('') + '</select></div><div class="field" id="u-kelas-f"' + (x.role === 'siswa' ? '' : ' style="display:none"') + '><label class="label" for="u-kelas">Kelas <span class="req">*</span></label><select class="select" id="u-kelas" name="kelas">' + kelasOptions(x.kelas) + '</select></div></div>' +
+    '<div class="field" id="u-jur-f"' + (x.role === 'siswa' ? '' : ' style="display:none"') + '><label class="label" for="u-jur">Jurusan <span class="muted" style="font-weight:500">(opsional)</span></label><select class="select" id="u-jur" name="jurusan"><option value="">— Tanpa jurusan —</option>' + jurNames().concat(x.jurusan && jurNames().indexOf(x.jurusan) < 0 ? [x.jurusan] : []).map(j => '<option' + (j === x.jurusan ? ' selected' : '') + '>' + esc(j) + '</option>').join('') + '</select>' + (S.jurusan.length ? '' : '<div class="hint">Belum ada jurusan. Admin dapat menambahkannya di menu Kelas, Mapel &amp; Jurusan.</div>') + '</div>' +
     '<div class="field" id="u-th-f"' + (x.role === 'siswa' ? '' : ' style="display:none"') + '><label class="label" for="u-th">Tahun pelajaran</label><select class="select" id="u-th" name="tahun">' + taAll().map(t => '<option value="' + esc(t) + '"' + (t === (x.tahun || tv() || S.cfg.tahunAjaran) ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select></div>' +
     '<div class="grid g2"><div class="field"><label class="label" for="u-pin">' + (u ? 'PIN baru (kosongkan jika tidak diubah)' : 'PIN (kosongkan = dibuat otomatis)') + '</label><input class="input" id="u-pin" name="pin" maxlength="20" autocomplete="off" placeholder="Minimal 4 karakter"></div><div class="field"><span class="label">Status akun</span><label class="row g12" style="height:42px"><span class="switch"><input type="checkbox" name="aktif"' + (x.status === 'aktif' ? ' checked' : '') + ' aria-label="Akun aktif"><i></i></span><span>Akun aktif</span></label></div></div><button class="sr" type="submit">Simpan</button></form>';
 }
-CHG.usrRole = el => { ['#u-kelas-f', '#u-th-f'].forEach(i => { const f = $(i); if (f) f.style.display = el.value === 'siswa' ? '' : 'none'; }); };
+CHG.usrRole = el => { ['#u-kelas-f', '#u-jur-f', '#u-th-f'].forEach(i => { const f = $(i); if (f) f.style.display = el.value === 'siswa' ? '' : 'none'; }); };
 function openUser(u) {
   if (!S.kelas.length && !u) { toast('warn', 'Belum ada kelas', 'Tambahkan kelas di menu Kelas & Mapel terlebih dahulu.'); }
   const h = openModal({ title: u ? 'Ubah Pengguna' : 'Tambah Pengguna', icon: 'userplus', body: userForm(u), foot: '<button class="btn btn-outline" data-a="mClose">Batal</button><button class="btn btn-primary" data-a="usrSave" data-id="' + (u ? u.id : '') + '">' + ic('check', 's16') + 'Simpan</button>' });
@@ -2539,9 +2553,9 @@ ACT.usrSave = async el => {
   if (v.role === 'siswa' && !v.kelas) { setErr(m, 'kelas', 'Pilih kelas.'); bad = true; }
   if (v.pin && v.pin.length < 4) { setErr(m, 'pin', 'PIN minimal 4 karakter.'); bad = true; }
   if (bad) return;
-  const rec = { id: id || uid(), nama: v.nama.trim(), nis: v.nis.trim(), email: v.email.trim(), role: v.role, kelas: v.role === 'siswa' ? v.kelas : '', tahun: v.role === 'siswa' ? (v.tahun || tv() || S.cfg.tahunAjaran) : '', status: v.aktif ? 'aktif' : 'nonaktif', pin: v.pin };
+  const rec = { id: id || uid(), nama: v.nama.trim(), nis: v.nis.trim(), email: v.email.trim(), role: v.role, kelas: v.role === 'siswa' ? v.kelas : '', jurusan: v.role === 'siswa' ? (v.jurusan || '') : '', tahun: v.role === 'siswa' ? (v.tahun || tv() || S.cfg.tahunAjaran) : '', status: v.aktif ? 'aktif' : 'nonaktif', pin: v.pin };
   const h = m._h; el.disabled = true;
-  const view = { id: rec.id, nama: rec.nama, nis: rec.nis, email: rec.email.toLowerCase(), role: rec.role, kelas: rec.kelas, tahun: rec.tahun, status: rec.status };
+  const view = { id: rec.id, nama: rec.nama, nis: rec.nis, email: rec.email.toLowerCase(), role: rec.role, kelas: rec.kelas, jurusan: rec.jurusan, tahun: rec.tahun, status: rec.status };
   h.close(); usrRedraw();
   try {
     const s = await saveEntity('users', rec, { shape: () => view, after: () => usrRedraw() });
@@ -2590,53 +2604,62 @@ function usrImpPreview(rows, name) {
 
 /* ---------- Kelas & Mapel ---------- */
 ROUTES.master = {
-  nav: 'master', roles: ['admin'], action: () => ({ label: UI.masterTab === 'mapel' ? 'Tambah Mapel' : 'Tambah Kelas', a: 'newMaster' }),
+  nav: 'master', roles: ['admin'], action: () => ({ label: masterLbl(UI.masterTab), a: 'newMaster' }),
   render() {
     const tab = UI.masterTab = UI.masterTab || 'kelas', guru = S.users.filter(u => u.role === 'guru');
-    return pageHead('Kelas & Mata Pelajaran', 'Data master untuk siswa, soal, dan ujian.', '<button class="btn btn-primary" data-a="newMaster">' + ic('plus', 's16') + (tab === 'mapel' ? 'Tambah Mapel' : 'Tambah Kelas') + '</button>') +
-      '<div class="tabs"><button class="tab' + (tab === 'kelas' ? ' on' : '') + '" data-a="masterTab" data-t="kelas">Kelas (' + S.kelas.length + ')</button><button class="tab' + (tab === 'mapel' ? ' on' : '') + '" data-a="masterTab" data-t="mapel">Mata Pelajaran (' + S.mapel.length + ')</button></div>' +
+    return pageHead('Kelas, Mapel & Jurusan', 'Data master untuk siswa, soal, dan ujian.', '<button class="btn btn-primary" data-a="newMaster">' + ic('plus', 's16') + masterLbl(tab) + '</button>') +
+      '<div class="tabs"><button class="tab' + (tab === 'kelas' ? ' on' : '') + '" data-a="masterTab" data-t="kelas">Kelas (' + S.kelas.length + ')</button><button class="tab' + (tab === 'mapel' ? ' on' : '') + '" data-a="masterTab" data-t="mapel">Mata Pelajaran (' + S.mapel.length + ')</button><button class="tab' + (tab === 'jurusan' ? ' on' : '') + '" data-a="masterTab" data-t="jurusan">Jurusan (' + S.jurusan.length + ')</button></div>' +
       (tab === 'kelas'
         ? (S.kelas.length ? '<div class="tbl-wrap"><table class="tbl" style="min-width:560px"><thead><tr><th>Nama kelas</th><th>Wali kelas</th><th>Jumlah siswa</th><th class="ta-r">Aksi</th></tr></thead><tbody>' + S.kelas.map(k => '<tr><td><b>' + esc(k.nama) + '</b></td><td>' + esc(k.waliKelas || '–') + '</td><td><span class="pill p-pri">' + S.users.filter(u => u.kelas === k.nama && u.role === 'siswa').length + ' siswa</span></td><td><div class="act"><button class="btn-ic sm" data-a="editMaster" data-k="kelas" data-id="' + k.id + '" aria-label="Ubah">' + ic('pencil', 's16') + '</button><button class="btn-ic sm danger" data-a="delMaster" data-k="kelas" data-id="' + k.id + '" aria-label="Hapus">' + ic('trash', 's16') + '</button></div></td></tr>').join('') + '</tbody></table></div>' : emptyState({ icon: 'cap', title: 'Belum ada kelas', msg: 'Tambahkan kelas terlebih dahulu sebelum menambah siswa.', btn: { t: 'Tambah Kelas', a: 'newMaster', icon: 'plus' } }))
-        : (S.mapel.length ? '<div class="tbl-wrap"><table class="tbl" style="min-width:600px"><thead><tr><th>Mata pelajaran</th><th>Guru pengampu</th><th>Jumlah soal</th><th class="ta-r">Aksi</th></tr></thead><tbody>' + S.mapel.map(m => '<tr><td><b>' + esc(m.nama) + '</b></td><td>' + (csv(m.guruIds).map(g => { const u = userById(g); const gk = gkOf(m)[g] || []; return u ? '<span class="tag info">' + esc(u.nama) + (gk.length ? ' · ' + esc(gk.join(', ')) : ' · semua kelas') + '</span>' : ''; }).join(' ') || '<span class="muted">Belum ditugaskan</span>') + '</td><td><span class="pill">' + S.soal.filter(s => s.mapelId === m.id).length + ' soal</span></td><td><div class="act"><button class="btn-ic sm" data-a="editMaster" data-k="mapel" data-id="' + m.id + '" aria-label="Ubah">' + ic('pencil', 's16') + '</button><button class="btn-ic sm danger" data-a="delMaster" data-k="mapel" data-id="' + m.id + '" aria-label="Hapus">' + ic('trash', 's16') + '</button></div></td></tr>').join('') + '</tbody></table></div>' : emptyState({ icon: 'book', title: 'Belum ada mata pelajaran', msg: 'Tambahkan mata pelajaran dan tugaskan guru pengampu.', btn: { t: 'Tambah Mapel', a: 'newMaster', icon: 'plus' } })));
+        : tab === 'jurusan' ? (S.jurusan.length ? '<div class="tbl-wrap"><table class="tbl" style="min-width:480px"><thead><tr><th>Nama jurusan</th><th>Jumlah siswa</th><th class="ta-r">Aksi</th></tr></thead><tbody>' + S.jurusan.map(j => '<tr><td><b>' + esc(j.nama) + '</b></td><td><span class="pill p-pri">' + S.users.filter(u => u.role === 'siswa' && u.jurusan === j.nama).length + ' siswa</span></td><td><div class="act"><button class="btn-ic sm" data-a="editMaster" data-k="jurusan" data-id="' + j.id + '" aria-label="Ubah">' + ic('pencil', 's16') + '</button><button class="btn-ic sm danger" data-a="delMaster" data-k="jurusan" data-id="' + j.id + '" aria-label="Hapus">' + ic('trash', 's16') + '</button></div></td></tr>').join('') + '</tbody></table></div><div class="hint mt8">Jurusan bersifat opsional: siswa tanpa jurusan tetap dapat dibuat. Ujian dengan jurusan tujuan hanya terlihat oleh siswa pada jurusan tersebut.</div>' : emptyState({ icon: 'cap', title: 'Belum ada jurusan', msg: 'Tambahkan jurusan (mis. TKJ, DKV) agar dapat dipilih pada data siswa, penugasan guru, dan ujian.', btn: { t: 'Tambah Jurusan', a: 'newMaster', icon: 'plus' } }))
+        : (S.mapel.length ? '<div class="tbl-wrap"><table class="tbl" style="min-width:600px"><thead><tr><th>Mata pelajaran</th><th>Guru pengampu</th><th>Jumlah soal</th><th class="ta-r">Aksi</th></tr></thead><tbody>' + S.mapel.map(m => '<tr><td><b>' + esc(m.nama) + '</b></td><td>' + (csv(m.guruIds).map(g => { const u = userById(g); const gk = gkRule(gkOf(m)[g]); return u ? '<span class="tag info">' + esc(u.nama) + (gk.k.length ? ' · ' + esc(gk.k.join(', ')) : ' · semua kelas') + (gk.j.length ? ' · ' + esc(gk.j.join(', ')) : (S.jurusan.length ? ' · semua jurusan' : '')) + '</span>' : ''; }).join(' ') || '<span class="muted">Belum ditugaskan</span>') + '</td><td><span class="pill">' + S.soal.filter(s => s.mapelId === m.id).length + ' soal</span></td><td><div class="act"><button class="btn-ic sm" data-a="editMaster" data-k="mapel" data-id="' + m.id + '" aria-label="Ubah">' + ic('pencil', 's16') + '</button><button class="btn-ic sm danger" data-a="delMaster" data-k="mapel" data-id="' + m.id + '" aria-label="Hapus">' + ic('trash', 's16') + '</button></div></td></tr>').join('') + '</tbody></table></div>' : emptyState({ icon: 'book', title: 'Belum ada mata pelajaran', msg: 'Tambahkan mata pelajaran dan tugaskan guru pengampu.', btn: { t: 'Tambah Mapel', a: 'newMaster', icon: 'plus' } })));
   }
 };
 ACT.masterTab = el => { UI.masterTab = el.dataset.t; go('master', {}, { keep: true }); };
-ACT.newMaster = () => openMaster(UI.masterTab === 'mapel' ? 'mapel' : 'kelas', null);
-ACT.editMaster = el => openMaster(el.dataset.k, (el.dataset.k === 'kelas' ? S.kelas : S.mapel).find(x => x.id === el.dataset.id));
+const masterLbl = t => t === 'mapel' ? 'Tambah Mapel' : t === 'jurusan' ? 'Tambah Jurusan' : 'Tambah Kelas';
+const masterArr = k => k === 'kelas' ? S.kelas : k === 'jurusan' ? S.jurusan : S.mapel;
+const masterNoun = k => k === 'kelas' ? 'kelas' : k === 'jurusan' ? 'jurusan' : 'mata pelajaran';
+ACT.newMaster = () => openMaster(['mapel', 'jurusan'].indexOf(UI.masterTab) >= 0 ? UI.masterTab : 'kelas', null);
+ACT.editMaster = el => openMaster(el.dataset.k, masterArr(el.dataset.k).find(x => x.id === el.dataset.id));
 const gkOf = m => { try { const o = JSON.parse(m.guruKelas || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } };
 function gkBlock(g, x) {
-  const sel = x && csv(x.guruIds).indexOf(g.id) >= 0, cur = x ? (gkOf(x)[g.id] || []) : [];
-  return '<div class="gk-box" data-g="' + g.id + '" style="' + (sel ? '' : 'display:none') + '"><div class="xs muted semi" style="margin:8px 0 4px">Kelas yang diajar ' + esc(g.nama) + ' <span style="font-weight:500">(kosongkan = semua kelas)</span></div><div class="chips">' + S.kelas.map(k => '<label class="chip' + (cur.indexOf(k.nama) >= 0 ? ' on' : '') + '"><input type="checkbox" class="sr" data-ch="chipTog" data-gk="' + g.id + '" value="' + esc(k.nama) + '"' + (cur.indexOf(k.nama) >= 0 ? ' checked' : '') + '>' + esc(k.nama) + '</label>').join('') + '</div></div>';
+  const sel = x && csv(x.guruIds).indexOf(g.id) >= 0, cur = x ? gkRule(gkOf(x)[g.id]) : gkRule(null);
+  const chips = (attr, list, on) => list.map(n => '<label class="chip' + (on.indexOf(n) >= 0 ? ' on' : '') + '"><input type="checkbox" class="sr" data-ch="chipTog" ' + attr + '="' + g.id + '" value="' + esc(n) + '"' + (on.indexOf(n) >= 0 ? ' checked' : '') + '>' + esc(n) + '</label>').join('');
+  return '<div class="gk-box" data-g="' + g.id + '" style="' + (sel ? '' : 'display:none') + '"><div class="xs muted semi" style="margin:8px 0 4px">Kelas yang diajar ' + esc(g.nama) + ' <span style="font-weight:500">(kosongkan = semua kelas)</span></div><div class="chips">' + chips('data-gk', S.kelas.map(k => k.nama), cur.k) + '</div>' +
+    (S.jurusan.length ? '<div class="xs muted semi" style="margin:10px 0 4px">Jurusan yang diajar <span style="font-weight:500">(kosongkan = semua jurusan)</span></div><div class="chips">' + chips('data-gj', jurNames(), cur.j) + '</div>' : '') + '</div>';
 }
 function openMaster(k, x) {
   const guru = S.users.filter(u => u.role === 'guru' && u.status === 'aktif');
   const body = k === 'kelas'
     ? '<form data-form="master" class="col" style="gap:14px"><div class="field"><label class="label" for="m-nama">Nama kelas <span class="req">*</span></label><input class="input" id="m-nama" name="nama" value="' + esc(x ? x.nama : '') + '" maxlength="40" placeholder="mis. X-1"><div class="hint">Nama tidak boleh mengandung koma. Mengganti nama otomatis memperbarui siswa &amp; ujian terkait.</div></div><div class="field"><label class="label" for="m-wali">Wali kelas</label><input class="input" id="m-wali" name="waliKelas" value="' + esc(x ? x.waliKelas : '') + '" maxlength="80"></div><button class="sr" type="submit">Simpan</button></form>'
+    : k === 'jurusan' ? '<form data-form="master" class="col" style="gap:14px"><div class="field"><label class="label" for="m-nama">Nama jurusan <span class="req">*</span></label><input class="input" id="m-nama" name="nama" value="' + esc(x ? x.nama : '') + '" maxlength="60" placeholder="mis. Teknik Komputer dan Jaringan"><div class="hint">Nama tidak boleh mengandung koma. Mengganti nama otomatis memperbarui siswa, penugasan guru &amp; ujian terkait.</div></div><button class="sr" type="submit">Simpan</button></form>'
     : '<form data-form="master" class="col" style="gap:14px"><div class="field"><label class="label" for="m-nama">Nama mata pelajaran <span class="req">*</span></label><input class="input" id="m-nama" name="nama" value="' + esc(x ? x.nama : '') + '" maxlength="80" placeholder="mis. IPAS"></div><div class="field"><span class="label">Guru pengampu</span>' + (guru.length ? '<div class="chips">' + guru.map(g => '<label class="chip' + (x && csv(x.guruIds).indexOf(g.id) >= 0 ? ' on' : '') + '"><input type="checkbox" class="multi sr" name="guruIds" value="' + g.id + '" data-ch="chipTog"' + (x && csv(x.guruIds).indexOf(g.id) >= 0 ? ' checked' : '') + '>' + esc(g.nama) + '</label>').join('') + '</div>' + guru.map(g => gkBlock(g, x)).join('') : '<div class="muted small">Belum ada guru aktif. Tambahkan guru di menu Pengguna.</div>') + '<div class="hint">Guru hanya dapat mengelola soal &amp; ujian pada mapel yang ditugaskan.</div></div><button class="sr" type="submit">Simpan</button></form>';
-  openModal({ title: (x ? 'Ubah ' : 'Tambah ') + (k === 'kelas' ? 'Kelas' : 'Mata Pelajaran'), icon: k === 'kelas' ? 'cap' : 'book', size: 'sm', body: body, foot: '<button class="btn btn-outline" data-a="mClose">Batal</button><button class="btn btn-primary" data-a="masterSave" data-k="' + k + '" data-id="' + (x ? x.id : '') + '">' + ic('check', 's16') + 'Simpan</button>' });
+  openModal({ title: (x ? 'Ubah ' : 'Tambah ') + (k === 'kelas' ? 'Kelas' : k === 'jurusan' ? 'Jurusan' : 'Mata Pelajaran'), icon: k === 'mapel' ? 'book' : 'cap', size: 'sm', body: body, foot: '<button class="btn btn-outline" data-a="mClose">Batal</button><button class="btn btn-primary" data-a="masterSave" data-k="' + k + '" data-id="' + (x ? x.id : '') + '">' + ic('check', 's16') + 'Simpan</button>' });
 }
 CHG.chipTog = el => { el.parentElement.classList.toggle('on', el.checked); if (el.name === 'guruIds') { const b = el.closest('.modal-back').querySelector('.gk-box[data-g="' + el.value + '"]'); if (b) b.style.display = el.checked ? '' : 'none'; } };
 SUB.master = () => { const b = $('[data-a=masterSave]'); b && b.click(); };
-function gkCollect(m, gids) { const o = {}; gids.forEach(g => { const l = Array.from(m.querySelectorAll('input[data-gk="' + g + '"]:checked')).map(i => i.value); if (l.length) o[g] = l; }); return o; }
+function gkCollect(m, gids) { const o = {}; gids.forEach(g => { const pick = a => Array.from(m.querySelectorAll('input[' + a + '="' + g + '"]:checked')).map(i => i.value); const k = pick('data-gk'), jr = pick('data-gj'); if (k.length || jr.length) o[g] = { k: k, j: jr }; }); return o; }
 ACT.masterSave = async el => {
   const m = el.closest('.modal-back'), v = formVals(m), k = el.dataset.k, id = el.dataset.id;
   if (!v.nama.trim()) { setErr(m, 'nama', 'Nama wajib diisi.'); return; }
-  const rec = k === 'kelas' ? { id: id || uid(), nama: v.nama.trim(), waliKelas: (v.waliKelas || '').trim() } : { id: id || uid(), nama: v.nama.trim(), guruIds: (v.guruIds || []).join(','), guruKelas: JSON.stringify(gkCollect(m, v.guruIds || [])) };
-  if (k === 'kelas' && rec.nama.indexOf(',') >= 0) { setErr(m, 'nama', 'Nama kelas tidak boleh mengandung koma.'); return; }
-  const dup = (k === 'kelas' ? S.kelas : S.mapel).some(x => x.id !== rec.id && x.nama.toLowerCase() === rec.nama.toLowerCase());
+  const rec = k === 'kelas' ? { id: id || uid(), nama: v.nama.trim(), waliKelas: (v.waliKelas || '').trim() } : k === 'jurusan' ? { id: id || uid(), nama: v.nama.trim() } : { id: id || uid(), nama: v.nama.trim(), guruIds: (v.guruIds || []).join(','), guruKelas: JSON.stringify(gkCollect(m, v.guruIds || [])) };
+  if (k !== 'mapel' && rec.nama.indexOf(',') >= 0) { setErr(m, 'nama', 'Nama ' + masterNoun(k) + ' tidak boleh mengandung koma.'); return; }
+  const dup = masterArr(k).some(x => x.id !== rec.id && x.nama.toLowerCase() === rec.nama.toLowerCase());
   if (dup) { setErr(m, 'nama', 'Nama sudah ada.'); return; }
-  const oldName = k === 'kelas' && id ? (S.kelas.find(x => x.id === id) || {}).nama : null;
+  const oldName = (k === 'kelas' || k === 'jurusan') && id ? (masterArr(k).find(x => x.id === id) || {}).nama : null;
+  const oldJur = k === 'jurusan' ? oldName : null;
   m._h.close();
   const repaint = () => { if (cur.name === 'master') go('master', {}, { keep: true }); };
   try {
     await saveEntity(k, rec, { after: repaint });
-    if (oldName && oldName !== rec.nama) { S.users.forEach(u => { if (u.kelas === oldName) u.kelas = rec.nama; }); S.ujian.forEach(u => { u.kelas = csv(u.kelas).map(x => x === oldName ? rec.nama : x).join(','); }); repaint(); }
+    if (oldJur && oldJur !== rec.nama) { await refreshBoot(true, ['users', 'ujian', 'mapel', 'jurusan', 'guru']); repaint(); }
+    else if (oldName && k === 'kelas' && oldName !== rec.nama) { S.users.forEach(u => { if (u.kelas === oldName) u.kelas = rec.nama; }); S.ujian.forEach(u => { u.kelas = csv(u.kelas).map(x => x === oldName ? rec.nama : x).join(','); }); repaint(); }
     ok('Tersimpan', rec.nama);
   } catch (e) { /* sudah ditangani */ }
 };
 ACT.delMaster = async el => {
-  const k = el.dataset.k, x = (k === 'kelas' ? S.kelas : S.mapel).find(y => y.id === el.dataset.id); if (!x) return;
-  if (await confirmBox({ title: 'Hapus ' + (k === 'kelas' ? 'kelas' : 'mata pelajaran') + '?', danger: true, ok: 'Hapus', html: '<b>' + esc(x.nama) + '</b> akan dihapus. Data yang masih memakainya akan menolak penghapusan.' }))
+  const k = el.dataset.k, x = masterArr(k).find(y => y.id === el.dataset.id); if (!x) return;
+  if (await confirmBox({ title: 'Hapus ' + masterNoun(k) + '?', danger: true, ok: 'Hapus', html: '<b>' + esc(x.nama) + '</b> akan dihapus. Data yang masih memakainya akan menolak penghapusan.' }))
     deleteEntity(k, [x.id], { after: () => { if (cur.name === 'master') go('master', {}, { keep: true }); } }).catch(() => { });
 };
 
