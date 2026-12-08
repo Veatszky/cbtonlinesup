@@ -484,3 +484,8 @@ input.rb:checked::after{content:"";width:7px;height:7px;border-radius:50%;backgr
 .hp-key{display:inline-block;width:12px;height:12px;border-radius:4px;vertical-align:-2px}
 .hp-key.hp-benar{background:var(--ok,#10b981)}.hp-key.hp-salah{background:var(--err,#dc2626)}.hp-key.hp-kosong{background:var(--surface3,#bbb)}
 .opt.hp-wrong{border-color:var(--err,#dc2626);background:var(--err-l,#fee2e2)}
+/* Opsi salah: latar merah muda, teks selalu gelap (terbaca di mode terang & gelap) */
+.opt.hp-wrong{background:#fecaca!important;border-color:#dc2626!important;color:#111!important}
+.opt.hp-wrong .rich,.opt.hp-wrong .rich *{color:#111!important}
+.opt.hp-wrong .let{background:#fff!important;color:#111!important}
+.opt.hp-wrong .small{color:#b91c1c!important;font-weight:700}
