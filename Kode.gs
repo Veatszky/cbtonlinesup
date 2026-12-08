@@ -911,13 +911,15 @@ function distM_(a1, o1, a2, o2) {
 }
 /** Lempar galat bila siswa di luar radius. 'GEO_REQUIRED' = klien perlu mengirim koordinat. */
 function geoCheck_(uj, lokasi) {
-  const g = geoGet_(uj.id);
+  let g = null;
+  { const rows = readTable_('AppConfig', true).filter(function (r) { return String(r.key).trim() === 'GEO_' + uj.id; }); // baca langsung dari database, bukan cache
+    try { const o = rows.length ? JSON.parse(rows[0].value) : null; if (o && o.on) g = { on: true, lat: Number(o.lat), lng: Number(o.lng), r: Number(o.r) || 100, nama: String(o.nama || '') }; } catch (e) { g = null; } }
   if (!g) return;
   const lat = lokasi ? Number(lokasi.lat) : NaN, lng = lokasi ? Number(lokasi.lng) : NaN, acc = lokasi ? Math.max(0, Number(lokasi.acc) || 0) : 0;
   if (!isFinite(lat) || !isFinite(lng)) throw new Error('GEO_REQUIRED');
-  if (acc > 300) throw new Error('Akurasi lokasi perangkat terlalu rendah (±' + Math.round(acc) + ' m). Aktifkan GPS / lokasi akurasi tinggi, pastikan Anda berada di luar ruangan terbuka atau dekat jendela, lalu coba lagi.');
+  if (acc > 200) throw new Error('Akurasi lokasi perangkat terlalu rendah (±' + Math.round(acc) + ' m). Aktifkan GPS / lokasi akurasi tinggi, pastikan Anda berada di luar ruangan terbuka atau dekat jendela, lalu coba lagi.');
   const d = distM_(lat, lng, g.lat, g.lng);
-  if (d - Math.min(acc, 100) > g.r) {
+  if (d - Math.min(acc, 25) > g.r) {
     const jarak = d >= 1000 ? (Math.round(d / 100) / 10) + ' km' : Math.round(d) + ' m';
     throw new Error('Lokasi Anda terlalu jauh dari lokasi ujian' + (g.nama ? ' (' + g.nama + ')' : '') + ': sekitar ' + jarak + ', batas ' + g.r + ' m. Anda tidak dapat mengerjakan ujian ini dari lokasi saat ini. Datanglah ke lokasi ujian yang ditentukan guru.');
   }

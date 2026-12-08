@@ -1587,6 +1587,7 @@ ACT.logout = async () => {
 /* ---------- Shell staf ---------- */
 function navDef() {
   const r = S.user.role, A = r === 'admin', G = r === 'guru';
+  if (r === 'siswa') return [['MENU', [{ id: 's-home', t: 'Ujian Saya', i: 'clipboard' }, { id: 's-hasil', t: 'Hasil Ujian', i: 'chart' }, { id: 's-set', t: 'Pengaturan', i: 'settings' }]]];
   const main = [{ id: 'dash', t: 'Dashboard', i: 'layout' }, { id: 'ujian', t: 'Ujian', i: 'clipboard' }];
   if (A || G) main.push({ id: 'soal', t: 'Bank Soal', i: 'book', sub: [{ r: 'soal', t: 'Semua Soal' }, { r: 'impor', p: { tab: 'soal' }, t: 'Impor Soal' }, { r: 'impor', p: { tab: 'riwayat' }, t: 'Riwayat Impor' }] });
   main.push({ id: 'users', t: A ? 'Pengguna' : 'Siswa', i: 'users' }); if (A) main.push({ id: 'master', t: 'Kelas, Mapel & Jurusan', i: 'cap' });
@@ -1608,11 +1609,19 @@ function shellHtml() {
 }
 ICONS.chev = '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>';
 function bindShell() {
+  if (S.user && S.user.role === 'siswa') { const a = $('.side-search'); a && a.remove(); const b = $('#bdot'); b && b.closest('div[style*="relative"]') && b.closest('div[style*="relative"]').remove(); }
   KEY.push(e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && $('#gs')) { e.preventDefault(); $('#gs').focus(); } });
   updateTop();
 }
 function updateTop() {
   const g = $('#tb-greet'); if (!g) return;
+  if (S.user.role === 'siswa') {
+    const nx = S.sUjian.filter(u => u.status === 'aktif' && new Date(u.selesai).getTime() > now()).sort((a, b) => new Date(a.mulai) - new Date(b.mulai))[0];
+    g.textContent = greet() + ', ' + (S.user.nama || '').split(' ')[0];
+    $('#tb-sub').textContent = nx ? 'Ujian terdekat: ' + fDate(nx.mulai) + ', ' + fTime(nx.mulai) : (S.cfg.tahunAjaran ? 'TA ' + S.cfg.tahunAjaran + ' · ' : '') + fDate(new Date().toISOString());
+    const av = $('#tb-av'); if (av) av.innerHTML = ''; const ta = $('#tb-act'); if (ta) ta.innerHTML = '';
+    return;
+  }
   const next = S.ujian.filter(u => u.status === 'aktif' && new Date(u.selesai).getTime() > now()).sort((a, b) => new Date(a.mulai) - new Date(b.mulai))[0];
   g.textContent = greet() + ', ' + (S.user.nama || '').split(' ')[0];
   $('#tb-sub').textContent = next ? 'Ujian terdekat: ' + fDate(next.mulai) + ', ' + fTime(next.mulai) : (S.cfg.tahunAjaran ? 'TA ' + S.cfg.tahunAjaran + ' · ' : '') + fDate(new Date().toISOString());
@@ -3049,15 +3058,15 @@ function sState(u) {
 let homeTimer = null, homeSig = '';
 const homeSigOf = () => S.sUjian.map(u => u.id + sState(u)).join('|');
 ROUTES['s-home'] = {
-  layout: 'full', nav: 's-home',
+  nav: 's-home',
   render() {
     const list = S.sUjian.slice().sort((a, b) => new Date(a.mulai) - new Date(b.mulai)), states = list.map(sState);
     const act = list.filter((u, i) => ['tersedia', 'lanjut', 'terjadwal', 'terkunci'].indexOf(states[i]) >= 0), done = S.sHasil.slice().sort((a, b) => new Date(b.waktuSelesai) - new Date(a.waktuSelesai));
-    return '<div class="s-wrap">' + sTop('Beranda Siswa') +
+    return '<div class="col" style="gap:20px">' +
       '<div class="card card-p" style="background:linear-gradient(135deg,var(--pri-l),var(--surface));"><div class="row between wrap g16"><div><h1>' + greet() + ', ' + esc(S.user.nama.split(' ')[0]) + '</h1><p class="muted mt8">' + (act.length ? 'Anda memiliki <b>' + act.length + '</b> ujian untuk kelas ' + esc(S.user.kelas || '') + '. Siapkan token dari pengawas.' : 'Belum ada ujian aktif untuk kelas ' + esc(S.user.kelas || '') + '.') + '</p></div><div class="row g8"><span class="tag">' + ic('calendar', 's14') + fDate(new Date().toISOString()) + '</span>' + (S.cfg.tahunAjaran ? '<span class="tag gray">TA ' + esc(S.cfg.tahunAjaran) + '</span>' : '') + '</div></div></div>' +
       '<div><div class="row between mb8"><h2>Ujian Saya</h2><button class="btn btn-ghost btn-sm" data-a="sRefresh">' + ic('refresh', 's16') + 'Segarkan</button></div>' +
       (act.length ? '<div class="grid g2">' + act.map(sCard).join('') + '</div>' : '<div class="card">' + emptyState({ icon: 'clipboard', title: 'Tidak ada ujian saat ini', msg: 'Ujian akan muncul di sini ketika guru menerbitkannya untuk kelas Anda.' }) + '</div>') + '</div>' +
-      (done.length ? '<div><h2 class="mb8">Riwayat Hasil</h2><div class="card card-p" style="padding:8px 20px">' + done.map(h => '<div class="row g12 wrap" style="padding:14px 0;border-top:1px solid var(--border2)"><div class="exam-ico" style="background:var(--mint);color:var(--mint-t)">' + ic('checkc') + '</div><div class="grow"><b>' + esc(h.nama) + '</b><div class="muted small">Selesai ' + fDT(h.waktuSelesai) + ' · ' + fDur(h.durasiDetik) + '</div></div>' + (h.hidden ? '<span class="pill">Nilai belum diumumkan</span>' : h.esaiPending ? '<span class="pill p-warn">Menunggu penilaian esai</span>' : scorePill(h.skor)) + '<button class="btn btn-soft btn-sm" data-a="sResult" data-id="' + h.ujianId + '">Lihat Hasil</button></div>').join('') + '</div></div>' : '') +
+      (done.length ? '<div class="card card-p row g12 wrap" style="align-items:center">' + ic('checkc', 's24') + '<div class="grow small">Anda sudah menyelesaikan <b>' + done.length + '</b> ujian.</div><button class="btn btn-soft btn-sm" data-a="nav" data-r="s-hasil">Lihat Hasil Ujian</button></div>' : '') +
       '<p class="muted xs ta-c">' + esc(S.cfg.school || S.cfg.appName) + (S.cfg.tahunAjaran ? ' • Tahun Ajaran ' + esc(S.cfg.tahunAjaran) : '') + '</p></div>';
   },
   mount() { homeSig = homeSigOf(); clearInterval(homeTimer); homeTimer = setInterval(homeTick, 1000); homeTick(); },
@@ -3163,6 +3172,8 @@ ACT.ufGeoNow = async el => {
 };
 /** Mulai/lanjut ujian; bila ujian dibatasi lokasi, minta koordinat siswa lalu ulangi. */
 async function apiMulai(id, tk) {
+  const u = S.sUjian.find(x => x.id === id);
+  if (u && u.lokasiAktif) { const g = await getGeo(); return await call('apiMulaiUjian', id, tk, g); } // ujian dibatasi lokasi: lokasi WAJIB aktif sebelum mulai
   try { return await call('apiMulaiUjian', id, tk); }
   catch (e) { if (e.message !== 'GEO_REQUIRED') throw e; const g = await getGeo(); return await call('apiMulaiUjian', id, tk, g); }
 }
@@ -3448,21 +3459,42 @@ async function finishExam(auto, already) {
 
 /* ---------- Hasil ---------- */
 ACT.sResult = el => go('s-result', { id: el.dataset.id });
+ROUTES['s-hasil'] = {
+  nav: 's-hasil',
+  render() {
+    const list = S.sHasil.slice().sort((a, b) => new Date(b.waktuSelesai) - new Date(a.waktuSelesai)), g = {};
+    list.forEach(h => { const u = S.sUjian.find(x => x.id === h.ujianId); const m = (u ? mapelName(u.mapelId) : '') || h.mapel || 'Lainnya'; (g[m] = g[m] || []).push(h); });
+    const names = Object.keys(g).sort();
+    return pageHead('Hasil Ujian', 'Hasil ujian Anda untuk setiap mata pelajaran.', '<button class="btn btn-ghost btn-sm" data-a="sRefresh">' + ic('refresh', 's16') + 'Segarkan</button>') +
+      (names.length ? '<div class="col" style="gap:20px">' + names.map(m => '<div><h2 class="mb8">' + esc(m) + ' <span class="muted small" style="font-weight:500">· ' + g[m].length + ' ujian</span></h2><div class="card card-p" style="padding:8px 20px">' + g[m].map((h, i) => '<div class="row g12 wrap" style="padding:14px 0;' + (i ? 'border-top:1px solid var(--border2)' : '') + '"><div class="exam-ico" style="background:var(--mint);color:var(--mint-t)">' + ic('checkc') + '</div><div class="grow"><b>' + esc(h.nama) + '</b><div class="muted small">Selesai ' + fDT(h.waktuSelesai) + ' · ' + fDur(h.durasiDetik) + '</div></div>' + (h.hidden ? '<span class="pill">Nilai belum diumumkan</span>' : h.esaiPending ? '<span class="pill p-warn">Menunggu penilaian esai</span>' : scorePill(h.skor)) + '<button class="btn btn-soft btn-sm" data-a="sResult" data-id="' + h.ujianId + '">Lihat Hasil</button></div>').join('') + '</div></div>').join('') + '</div>'
+        : '<div class="card">' + emptyState({ icon: 'clipboard', title: 'Belum ada hasil ujian', msg: 'Hasil akan muncul di sini setelah Anda menyelesaikan ujian.' }) + '</div>');
+  }
+};
+ROUTES['s-set'] = {
+  nav: 's-set', noSoft: true,
+  render() {
+    const u = S.user;
+    return pageHead('Pengaturan', 'Keamanan akun dan tampilan.', '') +
+      '<div class="grid g2"><div class="card card-p"><div class="row g12"><div class="modal-ic">' + ic('user', 's24') + '</div><div><h2>Ganti PIN</h2><div class="muted small">' + esc(u.nama) + ' · NIS ' + esc(u.nis) + (u.kelas ? ' · Kelas ' + esc(u.kelas) : '') + (u.jurusan ? ' · ' + esc(u.jurusan) : '') + '</div></div></div>' +
+      '<form data-form="pin" class="col mt16" style="gap:14px" novalidate><div class="field"><label class="label" for="p-old">PIN lama</label><input class="input" id="p-old" name="lama" type="password" autocomplete="current-password"></div><div class="field"><label class="label" for="p-new">PIN baru (4–20 karakter)</label><input class="input" id="p-new" name="baru" type="password" autocomplete="new-password" maxlength="20"></div><div class="field"><label class="label" for="p-cf">Konfirmasi PIN baru</label><input class="input" id="p-cf" name="konfirmasi" type="password" autocomplete="new-password" maxlength="20"></div><div><button class="btn btn-primary" type="submit" id="p-btn">' + ic('check', 's16') + 'Simpan PIN</button></div></form></div>' +
+      '<div class="card card-p"><h2>Tampilan</h2><div class="row between mt16"><div><b>Mode gelap</b><div class="muted small">Nyaman untuk mata di ruangan redup.</div></div>' + themeBtn() + '</div></div></div>';
+  }
+};
 ROUTES['s-result'] = {
-  layout: 'full', nav: 's-home',
+  nav: 's-hasil',
   render(p) {
     const h = S.sHasil.find(x => x.ujianId === p.id), u = S.sUjian.find(x => x.id === p.id);
-    if (!h) return '<div class="s-wrap">' + sTop('Hasil Penilaian') + '<div class="card">' + emptyState({ icon: 'clipboard', title: 'Hasil belum tersedia', msg: 'Hasil ujian ini belum tersedia.', btn: { t: 'Kembali ke Daftar Ujian', a: 'sHome' } }) + '</div></div>';
+    if (!h) return '<div class="col">' + '<div class="card">' + emptyState({ icon: 'clipboard', title: 'Hasil belum tersedia', msg: 'Hasil ujian ini belum tersedia.', btn: { t: 'Kembali ke Daftar Ujian', a: 'sHome' } }) + '</div></div>';
     const kkm = S.cfg.kkm, ok2 = !h.hidden && !h.esaiPending && h.skor >= kkm, tot = (h.benar || 0) + (h.salah || 0) + (h.kosong || 0), pc = v => tot ? (v / tot * 100).toFixed(1).replace('.', ',') + '%' : '0%';
     const integ = h.pelanggaran ? 'Peringatan: ' + h.pelanggaran + '× pelanggaran' : 'Integritas: Bersih (0 Pelanggaran)';
-    return '<div class="s-wrap" style="max-width:720px">' + sTop('Ujian Siswa <span class="faint">/</span> Hasil Penilaian') +
+    return '<div class="col" style="max-width:720px;margin:0 auto;width:100%;gap:16px">' + '<div class="crumb"><a href="#" data-a="nav" data-r="s-hasil">Hasil Ujian</a> &rsaquo; Detail</div>' +
       '<div class="card card-p" style="padding:32px 28px;background:linear-gradient(180deg,var(--surface),var(--pri-ll))"><div class="ta-c"><div class="check-ring">' + ic('shield', 's32') + '</div><span class="pill p-ok mt16" style="padding:6px 14px">' + ic('checkc', 's14') + 'Ujian Berhasil Diselesaikan &amp; Disimpan</span><h1 class="mt16" style="font-size:28px;line-height:36px">' + esc(h.nama) + '</h1>' + (u ? '<div class="mt8" style="color:var(--pri-t);font-weight:600">' + esc(mapelName(u.mapelId)) + ' — Kelas ' + esc(S.user.kelas || '') + '</div>' : '') +
       '<div class="meta center mt12"><span>' + ic('clock', 's14') + 'Disubmit ' + fDT(h.waktuSelesai) + '</span><span>' + ic('timer', 's14') + 'Durasi: ' + fDur(h.durasiDetik) + (u ? ' / ' + u.durasi + ' mnt' : '') + '</span><span style="color:' + (h.pelanggaran ? 'var(--peach-t)' : 'var(--ok-t)') + '">' + ic('shield', 's14') + integ + '</span></div></div>' +
       (h.hidden ? '<div class="callout mt24">' + ic('info') + '<div><b>Nilai belum ditampilkan</b>Guru belum mengizinkan nilai ditampilkan. Hasil akan diumumkan oleh guru pengampu.</div></div>'
         : '<div class="score-card mt24"><div><div class="xs muted semi upper">Total skor akhir</div><div class="score-big">' + fScore(h.skor) + '<small> / 100</small></div><div class="row g12 wrap mt8"><span class="pill" style="background:' + (ok2 ? 'var(--pri)' : 'var(--peach-t)') + ';color:#fff;padding:6px 14px">' + (h.esaiPending ? 'SEMENTARA' : ok2 ? 'LULUS / DI ATAS KKM' : 'DI BAWAH KKM') + '</span><span class="muted small">Standar KKM: ' + kkm + '</span></div></div>' + (h.esaiPending ? '<div class="callout warn" style="max-width:260px">' + ic('pencil') + '<div class="small"><b>Esai belum dinilai</b>Nilai dapat berubah setelah guru menilai ' + h.esaiPending + ' jawaban esai.</div></div>' : '<div style="width:120px;flex:none">' + ring(h.skor, 110, ok2 ? CL.pri : CL.amber, Math.round(h.skor)) + '</div>') + '</div>' +
         '<div class="grid g3 mt16 keep2" style="grid-template-columns:repeat(3,1fr)"><div class="res-tile t-mint"><div class="row between"><span class="small semi">Benar</span>' + ic('check', 's16') + '</div><b>' + h.benar + '</b><span class="xs muted">Soal · ' + pc(h.benar) + '</span></div><div class="res-tile t-rose"><div class="row between"><span class="small semi">Salah</span>' + ic('x', 's16') + '</div><b>' + h.salah + '</b><span class="xs muted">Soal · ' + pc(h.salah) + '</span></div><div class="res-tile t-gray"><div class="row between"><span class="small semi">Kosong</span>' + ic('dash', 's16') + '</div><b>' + h.kosong + '</b><span class="xs muted">Soal · ' + pc(h.kosong) + '</span></div></div>') +
       '<div class="callout mt24" style="background:var(--pri-ll);color:var(--text)"><span style="color:var(--pri)">' + ic('shield', 's24') + '</span><div class="small"><b>Validasi Pengawas &amp; Server Terkonfirmasi</b><span class="muted">Nilai telah divalidasi oleh sistem server ' + esc(S.cfg.appName) + '. Jawaban dinilai di server, bukan di perangkat siswa.</span></div></div>' +
-      '<div class="row g12 wrap mt24"><button class="btn btn-soft" style="flex:1" data-a="sHome">' + ic('arrowl', 's16') + 'Kembali ke Daftar Ujian</button>' + (h.hidden ? '' : '<button class="btn btn-primary" style="flex:1" data-a="sPdf" data-id="' + h.ujianId + '">' + ic('download', 's16') + 'Unduh Ringkasan PDF</button>') + '</div></div>' +
+      '<div class="row g12 wrap mt24"><button class="btn btn-soft" style="flex:1" data-a="nav" data-r="s-hasil">' + ic('arrowl', 's16') + 'Kembali ke Hasil Ujian</button>' + (h.hidden ? '' : '<button class="btn btn-primary" style="flex:1" data-a="sPdf" data-id="' + h.ujianId + '">' + ic('download', 's16') + 'Unduh Ringkasan PDF</button>') + '</div></div>' +
       '<p class="muted xs ta-c">' + esc(S.cfg.school || S.cfg.appName) + (S.cfg.tahunAjaran ? ' • Tahun Ajaran ' + esc(S.cfg.tahunAjaran) : '') + '</p></div>';
   }
 };
