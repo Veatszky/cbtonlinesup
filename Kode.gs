@@ -58,7 +58,7 @@ const API_ROUTES_ = {
   apiBootstrap: apiBootstrap, apiCatatImpor: apiCatatImpor, apiCatatPelanggaran: apiCatatPelanggaran, apiClearRiwayat: apiClearRiwayat,
   apiDelete: apiDelete, apiDetailHasil: apiDetailHasil, apiExportSoalUjian: apiExportSoalUjian, apiGenerateToken: apiGenerateToken,
   apiHapusDataContoh: apiHapusDataContoh, apiHasil: apiHasil, apiImporSoal: apiImporSoal, apiImporUsers: apiImporUsers, apiLogin: apiLogin,
-  apiMonitor: apiMonitor, apiSnap: apiSnap, apiLive: apiLive, apiMulaiUjian: apiMulaiUjian, apiNilaiEsai: apiNilaiEsai, apiPesertaAksi: apiPesertaAksi, apiPublicInfo: apiPublicInfo, apiPulse: apiPulse,
+  apiMonitor: apiMonitor, apiSnap: apiSnap, apiLive: apiLive, apiMulaiUjian: apiMulaiUjian, apiNilaiEsai: apiNilaiEsai, apiJawabanPG: apiJawabanPG, apiPesertaAksi: apiPesertaAksi, apiPublicInfo: apiPublicInfo, apiPulse: apiPulse,
   apiResetPin: apiResetPin, apiSalinSiswa: apiSalinSiswa, apiSave: apiSave, apiSaveConfig: apiSaveConfig, apiSelesaiUjian: apiSelesaiUjian,
   apiSimpanJawaban: apiSimpanJawaban, apiStatusPeserta: apiStatusPeserta, apiTutupUjian: apiTutupUjian, apiUbahPin: apiUbahPin,
   apiUploadGambar: apiUploadGambar, apiUploadLogo: apiUploadLogo
@@ -1731,6 +1731,29 @@ function apiDetailHasil(token, hasilId) {
       return { soalId: sid, teks: s.teks || '(soal dihapus)', pedoman: s.kunci || '', gambar: s.gambar || '', bobot: s.bobot || 1, jawaban: esai[sid], nilai: nilai[sid] === undefined ? null : nilai[sid] };
     });
     return { id: h.id, skor: h.skor, poinPG: h.poinPG, poinEsai: h.poinEsai, poinMaks: h.poinMaks, items: items };
+  });
+}
+/** Rincian jawaban pilihan ganda seorang siswa: benar / salah / kosong per nomor soal (urutan soal pada ujian). */
+function apiJawabanPG(token, hasilId) {
+  return run_(function () {
+    const u = auth_(token, ['admin', 'guru']);
+    const h = readWhere_('Hasil', { id: cleanId_(hasilId) })[0];
+    if (!h) throw new Error('Hasil tidak ditemukan.');
+    const uj = scopedUjianById_(u, h.ujianId);
+    const jw = {}, ragu = {};
+    readWhere_('Jawaban', { ujianId: uj.id, siswaId: h.siswaId }).forEach(function (a) { jw[a.soalId] = String(a.jawaban === null || a.jawaban === undefined ? '' : a.jawaban); ragu[a.soalId] = a.ragu === true || a.ragu === 'true'; });
+    const bank = {}; readTable_('Soal').forEach(function (s) { bank[s.id] = s; });
+    const sis = readTable_('Users').filter(function (x) { return x.id === h.siswaId; })[0] || {};
+    const items = []; let no = 0, benar = 0, salah = 0, kosong = 0;
+    splitCsv_(uj.soalIds).forEach(function (sid) {
+      const s = bank[sid]; if (!s || s.jenis === 'ESAI') return;
+      no++;
+      const opsi = {}; ['A', 'B', 'C', 'D', 'E'].forEach(function (L) { if (s['opsi' + L]) opsi[L] = s['opsi' + L]; });
+      const j = jw[sid] || '', st = j === '' ? 'kosong' : (j === String(s.kunci) ? 'benar' : 'salah');
+      if (st === 'benar') benar++; else if (st === 'salah') salah++; else kosong++;
+      items.push({ no: no, soalId: sid, teks: s.teks || '', gambar: s.gambar || '', opsi: opsi, kunci: s.kunci || '', jawaban: j, status: st, ragu: !!ragu[sid], bobot: s.bobot || 1 });
+    });
+    return { siswa: sis.nama || '', ujian: uj.nama, benar: benar, salah: salah, kosong: kosong, items: items };
   });
 }
 function apiNilaiEsai(token, hasilId, nilaiMap) {

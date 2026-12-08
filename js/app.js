@@ -2759,7 +2759,7 @@ ROUTES.hasil = {
         { h: 'Status', c: r => statusPill(r) },
         { h: 'Durasi', c: r => r.locked ? '<span class="muted">–</span>' : '<span class="tnum">' + fDur(r.durasiDetik) + '</span>' },
         { h: 'Selesai', c: r => r.locked ? '<span class="muted xs">Belum selesai</span>' : fDT(r.waktuSelesai) },
-        A ? { h: '<div class="ta-r">Aksi</div>', c: r => r.locked ? '<div class="act"><button class="btn btn-primary btn-sm" data-a="hsBuka" data-id="' + r.id + '">' + ic('unlock', 's14') + 'Buka Akses</button><button class="btn btn-outline btn-sm" data-a="hsAkhiri" data-id="' + r.id + '">Akhiri</button></div>' : '<div class="act">' + (r.esaiPending ? '<button class="btn btn-soft btn-sm" data-a="nilaiEsai" data-id="' + r.id + '">' + ic('pencil', 's14') + 'Nilai Esai</button>' : '<button class="btn-ic sm" data-a="nilaiEsai" data-id="' + r.id + '" title="Lihat jawaban esai" aria-label="Lihat esai">' + ic('eye', 's16') + '</button>') + '</div>' } : null
+        A ? { h: '<div class="ta-r">Aksi</div>', c: r => r.locked ? '<div class="act"><button class="btn btn-primary btn-sm" data-a="hsBuka" data-id="' + r.id + '">' + ic('unlock', 's14') + 'Buka Akses</button><button class="btn btn-outline btn-sm" data-a="hsAkhiri" data-id="' + r.id + '">Akhiri</button></div>' : '<div class="act"><button class="btn btn-outline btn-sm" data-a="hsPrev" data-id="' + r.id + '" title="Lihat jawaban pilihan ganda: benar &amp; salah">' + ic('checks', 's14') + 'Preview</button>' + (r.esaiPending ? '<button class="btn btn-soft btn-sm" data-a="nilaiEsai" data-id="' + r.id + '">' + ic('pencil', 's14') + 'Nilai Esai</button>' : '<button class="btn-ic sm" data-a="nilaiEsai" data-id="' + r.id + '" title="Lihat jawaban esai" aria-label="Lihat esai">' + ic('eye', 's16') + '</button>') + '</div>' } : null
       ].filter(Boolean)
     });
     if (S.hasil) drawTable('hasil'); else { ensureHasil(); }
@@ -2785,6 +2785,27 @@ INP.hsF = debounce(el => { UI.hasil[el.dataset.f] = el.value; hsRedraw(); }, 140
 CHG.hsF = el => { UI.hasil[el.dataset.f] = el.value; hsRedraw(); };
 CHG.hsEsai = el => { UI.hasil.esai = el.checked; hsRedraw(); };
 ACT.hasilX = () => exportNilaiXlsx(hasilFilter(UI.hasil), 'database-hasil-ujian.xlsx', {});
+const HP = { d: null, only: false };
+function hpHtml() {
+  const d = HP.d, grid = d.items.map(it => '<button class="qn hp-' + it.status + '" data-a="hpGo" data-no="' + it.no + '" title="No. ' + it.no + ': ' + it.status + '">' + it.no + '</button>').join('');
+  const list = d.items.filter(it => !HP.only || it.status !== 'benar');
+  return '<div class="row wrap g8" style="margin-bottom:10px"><span class="pill p-ok">Benar ' + d.benar + '</span><span class="pill p-err">Salah ' + d.salah + '</span><span class="pill">Kosong ' + d.kosong + '</span><label class="chk" style="display:flex;gap:8px;align-items:center;cursor:pointer;margin-left:auto"><input type="checkbox" data-ch="hpOnly"' + (HP.only ? ' checked' : '') + '> Hanya yang salah / kosong</label></div>' +
+    '<div class="qnav-row row wrap g8" style="margin-bottom:6px">' + grid + '</div><div class="xs muted" style="margin-bottom:14px"><span class="hp-key hp-benar"></span> benar &nbsp; <span class="hp-key hp-salah"></span> salah &nbsp; <span class="hp-key hp-kosong"></span> kosong · nomor mengikuti urutan soal pada ujian</div>' +
+    (list.length ? list.map(it => '<section class="qcard" id="hp-q' + it.no + '" style="margin-bottom:12px"><div class="q-meta"><span class="q-no">Soal No. ' + it.no + '</span><span class="pill ' + (it.status === 'benar' ? 'p-ok' : it.status === 'salah' ? 'p-err' : '') + '">' + (it.status === 'benar' ? 'Benar' : it.status === 'salah' ? 'Salah' : 'Tidak dijawab') + '</span>' + (it.ragu ? '<span class="tag peach">Ragu-ragu</span>' : '') + '<span class="muted small" style="margin-left:auto">Jawaban siswa: <b>' + esc(it.jawaban || '–') + '</b> · Kunci: <b>' + esc(it.kunci || '–') + '</b></span></div>' +
+      '<div class="q-text rich">' + (rich(it.teks) || '<span class="muted">(isi soal kosong)</span>') + '</div>' + (it.gambar ? '<div class="q-img"><img class="q-pic" src="' + esc(it.gambar) + '" alt="Gambar soal" referrerpolicy="no-referrer"></div>' : '') +
+      '<div class="opts">' + LETTERS.filter(L => it.opsi[L]).map(L => { const key = it.kunci === L, mine = it.jawaban === L; return '<div class="opt' + (key ? ' sel' : '') + (mine && !key ? ' hp-wrong' : '') + '" style="cursor:default"><span class="let">' + L + '</span><div class="grow rich">' + rich(it.opsi[L]) + '</div>' + (key ? '<span class="small" style="color:var(--ok-t);white-space:nowrap">✓ Kunci</span>' : '') + (mine ? '<span class="small" style="white-space:nowrap;color:' + (key ? 'var(--ok-t)' : 'var(--err)') + '">' + (key ? '· Dipilih siswa' : '✗ Dipilih siswa') + '</span>' : '') + '</div>'; }).join('') + '</div></section>').join('') : '<div class="callout ok">' + ic('checkc') + '<div>Semua jawaban pilihan ganda benar.</div></div>');
+}
+ACT.hsPrev = async el => {
+  const r = S.hasil.find(x => x.id === el.dataset.id); if (!r) return;
+  const h = openModal({ title: 'Preview Jawaban Siswa', sub: r.siswa + ' · ' + r.ujian, size: 'lg', icon: 'eye', sticky: true, body: '<div class="sk" style="height:160px"></div>', foot: '<button class="btn btn-primary" data-a="mClose">Tutup</button>' });
+  try {
+    const d = await call('apiJawabanPG', r.id);
+    if (!d.items.length) { h.set(emptyState({ icon: 'checkc', title: 'Tidak ada soal pilihan ganda', msg: 'Ujian ini hanya berisi soal esai.' })); return; }
+    HP.d = d; HP.only = false; h.set(hpHtml()); loadKatex(); upgradeMath(h.el);
+  } catch (e) { h.close(); fail(e, 'Gagal memuat jawaban'); }
+};
+CHG.hpOnly = el => { HP.only = el.checked; const h = topModal(); if (h && HP.d) { h.set(hpHtml()); upgradeMath(h.el); } };
+ACT.hpGo = el => { const t = $('#hp-q' + el.dataset.no); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); else { HP.only = false; const h = topModal(); h.set(hpHtml()); upgradeMath(h.el); const t2 = $('#hp-q' + el.dataset.no); t2 && t2.scrollIntoView({ block: 'start' }); } };
 ACT.nilaiEsai = async el => {
   const r = S.hasil.find(x => x.id === el.dataset.id); if (!r) return;
   const h = openModal({ title: 'Penilaian Esai', sub: r.siswa + ' · ' + r.ujian, size: 'lg', icon: 'pencil', sticky: true, body: '<div class="sk" style="height:160px"></div>', foot: '<button class="btn btn-outline" data-a="mClose">Tutup</button>' });

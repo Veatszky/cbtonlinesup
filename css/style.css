@@ -476,3 +476,11 @@ input.rb:checked::after{content:"";width:7px;height:7px;border-radius:50%;backgr
 .uf-map-ph{display:flex;align-items:center;justify-content:center;height:100%;padding:16px;text-align:center}
 .uf-pin{background:none;border:0}
 @media(max-width:640px){.uf-map{height:260px}}
+
+/* Preview jawaban PG (Database Hasil) */
+.qnav-row .qn.hp-benar{background:var(--ok-l,#d1fae5);color:var(--ok-t,#047857);border-color:transparent}
+.qnav-row .qn.hp-salah{background:var(--err-l,#fee2e2);color:var(--err,#dc2626);border-color:transparent}
+.qnav-row .qn.hp-kosong{background:var(--surface3,#eee);color:var(--muted,#666)}
+.hp-key{display:inline-block;width:12px;height:12px;border-radius:4px;vertical-align:-2px}
+.hp-key.hp-benar{background:var(--ok,#10b981)}.hp-key.hp-salah{background:var(--err,#dc2626)}.hp-key.hp-kosong{background:var(--surface3,#bbb)}
+.opt.hp-wrong{border-color:var(--err,#dc2626);background:var(--err-l,#fee2e2)}
