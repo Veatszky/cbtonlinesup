@@ -914,6 +914,146 @@ DX.tex = s => {
   return out.replace(/ {2,}/g, ' ');
 };
 
+/* --- LaTeX -> persamaan Word asli (OMML) --- */
+DX.GR = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ϵ', varepsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ', vartheta: 'ϑ', iota: 'ι', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', upsilon: 'υ', phi: 'ϕ', varphi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω', Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Xi: 'Ξ', Pi: 'Π', Sigma: 'Σ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω' };
+DX.OP = { times: '×', cdot: '⋅', div: '÷', pm: '±', mp: '∓', le: '≤', leq: '≤', leqslant: '≤', ge: '≥', geq: '≥', geqslant: '≥', neq: '≠', ne: '≠', approx: '≈', sim: '∼', simeq: '≃', cong: '≅', equiv: '≡', propto: '∝', ll: '≪', gg: '≫', infty: '∞', partial: '∂', nabla: '∇', circ: '°', degree: '°', prime: '′', to: '→', rightarrow: '→', leftarrow: '←', Rightarrow: '⇒', Leftarrow: '⇐', leftrightarrow: '↔', Leftrightarrow: '⇔', implies: '⇒', iff: '⇔', mapsto: '↦', uparrow: '↑', downarrow: '↓', in: '∈', notin: '∉', ni: '∋', cup: '∪', cap: '∩', subset: '⊂', subseteq: '⊆', supset: '⊃', supseteq: '⊇', setminus: '∖', emptyset: '∅', varnothing: '∅', forall: '∀', exists: '∃', neg: '¬', land: '∧', wedge: '∧', lor: '∨', vee: '∨', therefore: '∴', because: '∵', ldots: '…', dots: '…', cdots: '⋯', vdots: '⋮', ddots: '⋱', angle: '∠', triangle: '△', perp: '⊥', parallel: '∥', square: '□', hbar: 'ℏ', ell: 'ℓ', Re: 'ℜ', Im: 'ℑ', aleph: 'ℵ', star: '⋆', ast: '∗', oplus: '⊕', otimes: '⊗', mid: '∣', lbrace: '{', rbrace: '}', langle: '⟨', rangle: '⟩', lfloor: '⌊', rfloor: '⌋', lceil: '⌈', rceil: '⌉', vert: '|', Vert: '‖', '|': '‖' };
+DX.NARY = { sum: '∑', prod: '∏', coprod: '∐', int: '∫', iint: '∬', iiint: '∭', oint: '∮', bigcup: '⋃', bigcap: '⋂', bigoplus: '⨁', bigvee: '⋁', bigwedge: '⋀' };
+DX.FN = ['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'arcsin', 'arccos', 'arctan', 'sinh', 'cosh', 'tanh', 'log', 'ln', 'lg', 'exp', 'lim', 'min', 'max', 'sup', 'inf', 'det', 'gcd', 'mod', 'deg', 'dim', 'ker', 'arg'];
+DX.BB = { R: 'ℝ', N: 'ℕ', Z: 'ℤ', Q: 'ℚ', C: 'ℂ', P: 'ℙ' };
+DX.omml = src => {
+  const X = DX.xe, RF = '<w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/></w:rPr>';
+  const run = (t, sty) => t === '' ? '' : '<m:r>' + (sty ? '<m:rPr><m:sty m:val="' + sty + '"/></m:rPr>' : '') + RF + '<m:t xml:space="preserve">' + X(t) + '</m:t></m:r>';
+  const E = (tag, c) => '<m:' + tag + '>' + (c || '') + '</m:' + tag + '>';
+  // --- tokenisasi ---
+  const tk = []; const s = String(src);
+  for (let i = 0; i < s.length;) {
+    const c = s[i];
+    if (c === '\\') { const m = /^\\([A-Za-z]+)\s*/.exec(s.slice(i)); if (m) { tk.push({ k: 'cmd', v: m[1] }); i += m[0].length; } else { tk.push({ k: 'esc', v: s[i + 1] || '' }); i += 2; } }
+    else if (/\s/.test(c)) { i++; }
+    else if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(s[i + 1] || ''))) { const m = /^[0-9]*[.,]?[0-9]+|^[0-9]+/.exec(s.slice(i)); tk.push({ k: 'num', v: m[0] }); i += m[0].length; }
+    else { tk.push({ k: 'ch', v: c }); i++; }
+  }
+  let p = 0;
+  const peek = () => tk[p], isCh = (t, v) => t && t.k === 'ch' && t.v === v, isCmd = (t, v) => t && t.k === 'cmd' && t.v === v;
+  // baca teks mentah di dalam { } (untuk \text, nama environment)
+  const raw = () => { const o = tk[p]; if (!isCh(o, '{')) { p++; return o ? o.v : ''; } p++; let d = 1, t = ''; while (p < tk.length) { const x = tk[p++]; if (isCh(x, '{')) d++; else if (isCh(x, '}')) { if (!--d) break; } t += x.k === 'cmd' ? (DX.GR[x.v] || DX.OP[x.v] || ' ') : x.k === 'esc' ? x.v : x.v; } return t; };
+  const parseSeq = stop => { let out = ''; while (p < tk.length) { const t = tk[p]; if (stop && stop(t)) break; if (isCh(t, '}')) { p++; continue; } out += parseScripts(); } return out; };
+  const parseGroupE = () => { const t = tk[p]; if (isCh(t, '{')) { p++; const r = parseSeq(x => isCh(x, '}')); if (isCh(tk[p], '}')) p++; return r; } return parseAtom(); };
+  const delim = t => { if (!t) return ''; if (t.k === 'ch') return t.v === '.' ? '' : t.v; if (t.k === 'esc') return t.v === '|' ? '‖' : t.v; if (t.k === 'cmd') return DX.OP[t.v] || ''; return ''; };
+  const dBox = (b, e, inner) => '<m:d><m:dPr><m:begChr m:val="' + X(b) + '"/><m:endChr m:val="' + X(e) + '"/><m:ctrlPr>' + RF + '</m:ctrlPr></m:dPr><m:e>' + inner + '</m:e></m:d>';
+  const parseEnv = name => {
+    const rows = []; let row = [], cell = '';
+    if (name === 'array' || name === 'tabular') { if (isCh(tk[p], '{')) raw(); }
+    const flush = () => { row.push(cell); cell = ''; };
+    while (p < tk.length) {
+      const t = tk[p];
+      if (isCmd(t, 'end')) { p++; raw(); break; }
+      if (isCh(t, '&')) { p++; flush(); continue; }
+      if (t.k === 'esc' && t.v === '\\') { p++; flush(); rows.push(row); row = []; continue; }
+      if (isCmd(t, 'hline') || isCmd(t, 'noalign')) { p++; continue; }
+      cell += parseScripts();
+    }
+    if (cell !== '' || row.length) { flush(); rows.push(row); }
+    const rs = rows.filter(r => r.some(c => c !== ''));
+    const nc = Math.max.apply(null, rs.map(r => r.length).concat([1]));
+    const mtx = () => '<m:m><m:mPr><m:mcs><m:mc><m:mcPr><m:count m:val="' + nc + '"/><m:mcJc m:val="left"/></m:mcPr></m:mc></m:mcs><m:ctrlPr>' + RF + '</m:ctrlPr></m:mPr>' + rs.map(r => { const a = r.slice(); while (a.length < nc) a.push(''); return '<m:mr>' + a.map(c => E('e', c)).join('') + '</m:mr>'; }).join('') + '</m:m>';
+    const eqa = () => '<m:eqArr><m:eqArrPr><m:ctrlPr>' + RF + '</m:ctrlPr></m:eqArrPr>' + rs.map(r => E('e', r.join(run('  ')))).join('') + '</m:eqArr>';
+    const br = { pmatrix: ['(', ')'], bmatrix: ['[', ']'], Bmatrix: ['{', '}'], vmatrix: ['|', '|'], Vmatrix: ['‖', '‖'] }[name];
+    if (br) return dBox(br[0], br[1], mtx());
+    if (name === 'matrix' || ((name === 'array' || name === 'tabular') && nc > 1)) return mtx();
+    return eqa(); // cases/array 1 kolom/aligned/…: dibungkus \left\{ oleh pemanggil bila perlu
+  };
+  const withAcc = (chr, e) => '<m:acc><m:accPr><m:chr m:val="' + chr + '"/><m:ctrlPr>' + RF + '</m:ctrlPr></m:accPr><m:e>' + e + '</m:e></m:acc>';
+  const styled = (sty, e0) => { // ubah gaya semua run di dalam e0
+    return e0.replace(/<m:r>(<m:rPr><m:sty m:val="[a-z]+"\/><\/m:rPr>)?/g, (m0) => '<m:r><m:rPr><m:sty m:val="' + sty + '"/></m:rPr>');
+  };
+  function parseAtom() {
+    const t = tk[p++]; if (!t) return '';
+    if (t.k === 'num') return run(t.v);
+    if (t.k === 'esc') { const v = { ',': ' ', ';': ' ', ':': ' ', ' ': ' ', '!': '', '\\': ' ', '|': '‖' }[t.v]; return run(v !== undefined ? v : t.v); }
+    if (t.k === 'ch') {
+      const c = t.v;
+      if (c === '{') { const r = parseSeq(x => isCh(x, '}')); if (isCh(tk[p], '}')) p++; return r || ''; }
+      if (c === '-') return run('−'); if (c === '~') return run(' ');
+      if (c === '&') return run(' ');
+      if (c === '\'') return run('′');
+      if (/[A-Za-z]/.test(c)) return run(c);
+      return run(c);
+    }
+    const n = t.v;
+    if (n === 'frac' || n === 'dfrac' || n === 'tfrac' || n === 'cfrac') { const a = parseGroupE(), b = parseGroupE(); return '<m:f><m:fPr><m:ctrlPr>' + RF + '</m:ctrlPr></m:fPr>' + E('num', a) + E('den', b) + '</m:f>'; }
+    if (n === 'binom' || n === 'dbinom') { const a = parseGroupE(), b = parseGroupE(); return dBox('(', ')', '<m:f><m:fPr><m:type m:val="noBar"/><m:ctrlPr>' + RF + '</m:ctrlPr></m:fPr>' + E('num', a) + E('den', b) + '</m:f>'); }
+    if (n === 'sqrt') { let deg = ''; if (isCh(tk[p], '[')) { p++; deg = parseSeq(x => isCh(x, ']')); p++; } const a = parseGroupE(); return '<m:rad><m:radPr>' + (deg ? '' : '<m:degHide m:val="1"/>') + '<m:ctrlPr>' + RF + '</m:ctrlPr></m:radPr>' + E('deg', deg) + E('e', a) + '</m:rad>'; }
+    if (n === 'text' || n === 'mathrm' || n === 'textrm' || n === 'mbox' || n === 'operatorname' || n === 'textnormal') { if (isCh(tk[p], '{')) { const q = p; const t0 = raw(); return run(t0, 'p'); } return run(raw(), 'p'); }
+    if (n === 'textbf' || n === 'mathbf' || n === 'boldsymbol' || n === 'bm') return styled('b', parseGroupE());
+    if (n === 'mathit' || n === 'textit') return styled('i', parseGroupE());
+    if (n === 'mathbb') { const t0 = raw(); return run(Array.from(t0).map(c => DX.BB[c] || c).join('')); }
+    if (n === 'mathcal' || n === 'mathscr' || n === 'mathsf' || n === 'mathtt' || n === 'mathfrak' || n === 'displaystyle' || n === 'textstyle' || n === 'scriptstyle' || n === 'limits' || n === 'nolimits' || n === 'big' || n === 'Big' || n === 'bigg' || n === 'Bigg') return n.match(/^(math|boldsymbol)/) ? parseGroupE() : '';
+    if (n === 'overline' || n === 'bar') return '<m:bar><m:barPr><m:pos m:val="top"/><m:ctrlPr>' + RF + '</m:ctrlPr></m:barPr>' + E('e', parseGroupE()) + '</m:bar>';
+    if (n === 'underline') return '<m:bar><m:barPr><m:pos m:val="bot"/><m:ctrlPr>' + RF + '</m:ctrlPr></m:barPr>' + E('e', parseGroupE()) + '</m:bar>';
+    if (n === 'vec' || n === 'overrightarrow') return withAcc('⃗', parseGroupE());
+    if (n === 'hat' || n === 'widehat') return withAcc('̂', parseGroupE());
+    if (n === 'tilde' || n === 'widetilde') return withAcc('̃', parseGroupE());
+    if (n === 'dot') return withAcc('̇', parseGroupE());
+    if (n === 'ddot') return withAcc('̈', parseGroupE());
+    if (n === 'overbrace') return '<m:groupChr><m:groupChrPr><m:chr m:val="⏞"/><m:pos m:val="top"/><m:vertJc m:val="bot"/><m:ctrlPr>' + RF + '</m:ctrlPr></m:groupChrPr>' + E('e', parseGroupE()) + '</m:groupChr>';
+    if (n === 'underbrace') return '<m:groupChr><m:groupChrPr><m:chr m:val="⏟"/><m:pos m:val="bot"/><m:vertJc m:val="top"/><m:ctrlPr>' + RF + '</m:ctrlPr></m:groupChrPr>' + E('e', parseGroupE()) + '</m:groupChr>';
+    if (n === 'left') {
+      const b = delim(tk[p++]);
+      const inner = parseSeq(x => isCmd(x, 'right'));
+      let e = ''; if (isCmd(tk[p], 'right')) { p++; e = delim(tk[p++]); }
+      return dBox(b, e, inner);
+    }
+    if (n === 'right') { p++; return ''; }
+    if (n === 'begin') {
+      const name = raw();
+      const body = parseEnv(name);
+      if (name === 'cases') return dBox('{', '', body);
+      return body;
+    }
+    if (n === 'end') { raw(); return ''; }
+    if (n === 'quad' || n === 'qquad' || n === 'enspace') return run(n === 'quad' ? '  ' : '    ');
+    if (n === 'hspace' || n === 'vspace' || n === 'kern') { raw(); return ''; }
+    if (n === 'pmod') { return run('  (mod ', 'p') + parseGroupE() + run(')'); }
+    if (n === 'not') { const nx = tk[p++]; const c = nx && (nx.k === 'ch' ? nx.v : DX.OP[nx.v] || ''); const m = { '=': '≠', '<': '≮', '>': '≯', '∈': '∉', '⊂': '⊄' }[c]; return run(m || c); }
+    if (Object.prototype.hasOwnProperty.call(DX.NARY, n)) return null; // ditangani parseScripts
+    if (DX.FN.indexOf(n) >= 0) { const nx = tk[p]; const sp = nx && !(isCh(nx, '(') || isCh(nx, '_') || isCh(nx, '^') || isCh(nx, '}')) ? run(' ') : ''; return run(n, 'p') + sp; }
+    if (Object.prototype.hasOwnProperty.call(DX.GR, n)) return run(DX.GR[n]);
+    if (Object.prototype.hasOwnProperty.call(DX.OP, n)) return run(DX.OP[n]);
+    return run(n, 'p');
+  }
+  function parseScripts() {
+    const t0 = tk[p];
+    // operator besar (∑ ∫ …) atau lim dengan batas
+    if (t0 && t0.k === 'cmd' && (Object.prototype.hasOwnProperty.call(DX.NARY, t0.v) || (t0.v === 'lim' && (isCh(tk[p + 1], '_') || isCh(tk[p + 1], '^'))) || (['max', 'min', 'sup', 'inf'].indexOf(t0.v) >= 0 && isCh(tk[p + 1], '_')))) {
+      p++; let sub = '', sup = '', hs = false, hp = false;
+      while (isCh(tk[p], '_') || isCh(tk[p], '^')) { const w = tk[p++].v; const g = parseGroupE(); if (w === '_') { sub = g; hs = true; } else { sup = g; hp = true; } }
+      if (!Object.prototype.hasOwnProperty.call(DX.NARY, t0.v)) {
+        return '<m:limLow><m:limLowPr><m:ctrlPr>' + RF + '</m:ctrlPr></m:limLowPr>' + E('e', run(t0.v, 'p')) + E('lim', sub) + '</m:limLow>' + (hp ? '<m:sSup><m:sSupPr><m:ctrlPr>' + RF + '</m:ctrlPr></m:sSupPr>' + E('e', '') + E('sup', sup) + '</m:sSup>' : '');
+      }
+      const body = (() => { const nx = tk[p]; if (!nx || isCh(nx, '}') || isCmd(nx, 'right') || isCmd(nx, 'end') || isCh(nx, '&') || (nx.k === 'esc' && nx.v === '\\')) return ''; return parseScripts(); })();
+      const isInt = /^(int|iint|iiint|oint)$/.test(t0.v);
+      return '<m:nary><m:naryPr><m:chr m:val="' + DX.NARY[t0.v] + '"/><m:limLoc m:val="' + (isInt ? 'subSup' : 'undOvr') + '"/>' + (hs ? '' : '<m:subHide m:val="1"/>') + (hp ? '' : '<m:supHide m:val="1"/>') + '<m:ctrlPr>' + RF + '</m:ctrlPr></m:naryPr>' + E('sub', sub) + E('sup', sup) + E('e', body) + '</m:nary>';
+    }
+    let base = parseAtom(); if (base === null) base = '';
+    let sub = null, sup = null;
+    while (p < tk.length) {
+      const t = tk[p];
+      if (isCh(t, '^')) { p++; const g = parseGroupE(); sup = sup === null ? g : sup + g; }
+      else if (isCh(t, '_')) { p++; const g = parseGroupE(); sub = sub === null ? g : sub + g; }
+      else if (isCh(t, '\'')) { p++; sup = (sup || '') + run('′'); }
+      else break;
+    }
+    if (sub !== null && sup !== null) return '<m:sSubSup><m:sSubSupPr><m:ctrlPr>' + RF + '</m:ctrlPr></m:sSubSupPr>' + E('e', base) + E('sub', sub) + E('sup', sup) + '</m:sSubSup>';
+    if (sup !== null) return '<m:sSup><m:sSupPr><m:ctrlPr>' + RF + '</m:ctrlPr></m:sSupPr>' + E('e', base) + E('sup', sup) + '</m:sSup>';
+    if (sub !== null) return '<m:sSub><m:sSubPr><m:ctrlPr>' + RF + '</m:ctrlPr></m:sSubPr>' + E('e', base) + E('sub', sub) + '</m:sSub>';
+    return base;
+  }
+  const out = parseSeq(null);
+  if (!out) throw new Error('kosong');
+  return out;
+};
+
 /* --- Teks soal (sintaks rich) -> segmen --- */
 DX.imgId = u => { const m = /(?:thumbnail\?id=|uc\?(?:export=view&(?:amp;)?)?id=|file\/d\/)([\w-]{8,})/.exec(String(u || '')); return m ? m[1] : ''; };
 DX.segs = text => {
@@ -926,7 +1066,7 @@ DX.segs = text => {
     push(src.slice(last, m.index)); last = re.lastIndex;
     if (m[2] !== undefined) out.push({ t: 'img', id: DX.imgId(m[2]), alt: m[1] });
     else if (m[0] === '\n') out.push({ t: 'br' });
-    else push(DX.tex(m[3] || m[4] || m[5] || m[6] || ''));
+    else { const tx = m[3] || m[4] || m[5] || m[6] || ''; if (tx.trim()) out.push({ t: 'math', v: tx }); }
   }
   push(src.slice(last));
   return out;
@@ -980,11 +1120,12 @@ DX.prep = async images => {
 
 /* --- Penyusun dokumen --- */
 DX.build = (d, pics, opt) => {
-  const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
+  const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"';
   const used = {}; let dn = 0; // id gambar terpakai -> rId
   const rid = id => used[id] || (used[id] = 'rIdImg' + (Object.keys(used).length + 1));
   const T = (v, o) => '<w:r>' + (o && (o.b || o.i || o.sz) ? '<w:rPr>' + (o.b ? '<w:b/>' : '') + (o.i ? '<w:i/>' : '') + (o.sz ? '<w:sz w:val="' + o.sz + '"/><w:szCs w:val="' + o.sz + '"/>' : '') + '</w:rPr>' : '') + String(v).split('\t').map(x => x === '' ? '' : '<w:t xml:space="preserve">' + DX.xe(x) + '</w:t>').join('<w:tab/>') + '</w:r>';
   const TAB = '<w:r><w:tab/></w:r>';
+  const MATH = tx => { try { return '<m:oMath>' + DX.omml(tx) + '</m:oMath>'; } catch (e) { return T(DX.tex(tx)); } };
   const IMG = (id, maxW, maxH) => {
     const p = pics[id]; if (!p) return T('[gambar]');
     const k = Math.min(1, maxW / p.w, maxH / p.h), w = Math.round(p.w * k * 9525), h = Math.round(p.h * k * 9525), n = ++dn, r = rid(id);
@@ -995,7 +1136,8 @@ DX.build = (d, pics, opt) => {
   // *miring*: pisahkan dulu (rumus $…$ dibiarkan utuh), lalu tiap potongan diproses seperti biasa
   const ITAL = /\\\$|\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|\*([^\s*](?:[^*\n]*[^\s*])?)\*/g;
   const itSplit = s => { const out = []; let last = 0, m; s = String(s === null || s === undefined ? '' : s); ITAL.lastIndex = 0; while ((m = ITAL.exec(s))) { if (m[1] === undefined) continue; if (m.index > last) out.push({ v: s.slice(last, m.index), i: 0 }); out.push({ v: m[1], i: 1 }); last = m.index + m[0].length; } if (last < s.length) out.push({ v: s.slice(last), i: 0 }); return out; };
-  const runs = (text, blok) => itSplit(text).map(p => DX.segs(p.v).map(g => g.t === 'text' ? T(g.v, p.i ? { i: 1 } : null) : g.t === 'br' ? '<w:r><w:br/></w:r>' : (blok ? '<w:r><w:br/></w:r>' + IMG(g.id, 380, 260) + '<w:r><w:br/></w:r>' : IMG(g.id, 170, 130))).join('')).join('');
+  const onlyImg = t => /^\s*(!\[[^\]]*\]\([^)\s]+\)|https:\/\/\S+)\s*$/.test(String(t || '')) && !!DX.imgId(String(t).replace(/^\s*!\[[^\]]*\]\(([^)\s]+)\)\s*$/, '$1'));
+  const runs = (text, blok) => { const big = !blok && onlyImg(text); return itSplit(text).map(p => DX.segs(p.v).map(g => g.t === 'text' ? T(g.v, p.i ? { i: 1 } : null) : g.t === 'math' ? MATH(g.v) : g.t === 'br' ? '<w:r><w:br/></w:r>' : (blok ? '<w:r><w:br/></w:r>' + IMG(g.id, 380, 260) + '<w:r><w:br/></w:r>' : big ? IMG(g.id, 230, 170) : IMG(g.id, 170, 130))).join('')).join(''); };
   // --- tabel ---
   const SPC = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="120" w:lineRule="exact"/></w:pPr></w:p>';
   const cruns = (text, bold, mw, mh) => {
@@ -1004,7 +1146,7 @@ DX.build = (d, pics, opt) => {
       if (!part) return; const b = bold || i % 2 === 1, lead = /^\s/.test(part), trail = /\s$/.test(part) && part.trim();
       if (!part.trim()) { out += T(' ', { b: b }); return; }
       if (lead) out += T(' ');
-      itSplit(part).forEach(p => DX.segs(p.v).forEach(g => { out += g.t === 'text' ? T(g.v, { b: b, i: p.i }) : g.t === 'br' ? '<w:r><w:br/></w:r>' : IMG(g.id, mw, mh); }));
+      itSplit(part).forEach(p => DX.segs(p.v).forEach(g => { out += g.t === 'text' ? T(g.v, { b: b, i: p.i }) : g.t === 'math' ? MATH(g.v) : g.t === 'br' ? '<w:r><w:br/></w:r>' : IMG(g.id, mw, mh); }));
       if (trail) out += T(' ');
     });
     return out;
@@ -1117,7 +1259,7 @@ ACT.expSoal = el => {
   const id = el.dataset.id, u = S.ujian.find(x => x.id === id); if (!u) return;
   const h = openModal({
     title: 'Unduh Soal (Word)', icon: 'download', size: 'sm', sticky: true, sub: u.nama,
-    body: '<div class="muted small" style="margin-bottom:12px">Berkas <b>.docx</b> dengan huruf <b>Times New Roman 12</b>, kertas A4. Soal pilihan ganda tampil lebih dulu, lalu esai. Rumus LaTeX diubah menjadi teks; tabel (di soal, opsi, dan pedoman) tetap berbentuk tabel Word.</div>' +
+    body: '<div class="muted small" style="margin-bottom:12px">Berkas <b>.docx</b> dengan huruf <b>Times New Roman 12</b>, kertas A4. Soal pilihan ganda tampil lebih dulu, lalu esai. Rumus matematika menjadi persamaan Word yang bisa diedit (pecahan, akar, pangkat, sistem pertidaksamaan, dll); gambar di soal maupun opsi ikut tampil; tabel (di soal, opsi, dan pedoman) tetap berbentuk tabel Word.</div>' +
       '<label class="chk" style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><input type="checkbox" id="ex-id" checked> Sertakan kolom identitas (Nama, Kelas, No. Absen)</label>' +
       '<label class="chk" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="ex-key"> Sertakan kunci jawaban (halaman terakhir)</label>',
     foot: '<button class="btn btn-outline" data-a="mClose">Batal</button><button class="btn btn-primary" id="ex-go">' + ic('download', 's16') + 'Unduh .docx</button>'
