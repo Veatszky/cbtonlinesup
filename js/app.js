@@ -186,7 +186,7 @@ function loadBar(d) {
 /* ---------- RPC (fetch → Google Apps Script REST API, gas-pro-api) ----------
  * POST wajib text/plain agar tidak memicu CORS preflight yang ditolak GAS. */
 const NO_RETRY = { apiImporSoal: 1, apiImporUsers: 1, apiCatatImpor: 1, apiUploadGambar: 1, apiUploadLogo: 1, apiCatatPelanggaran: 1, apiPesertaAksi: 1, apiLogin: 1, apiSave: 1, apiDelete: 1, apiGenerateToken: 1 };
-const SILENT = { apiPulse: 1, apiSnap: 1, apiLive: 1, apiSimpanJawaban: 1, apiStatusPeserta: 1, apiMonitor: 1, apiCatatPelanggaran: 1 };
+const SILENT = { apiWarm: 1, apiPulse: 1, apiSnap: 1, apiLive: 1, apiSimpanJawaban: 1, apiStatusPeserta: 1, apiMonitor: 1, apiCatatPelanggaran: 1 };
 const SLOW = { apiExportSoalUjian: 1, apiImporSoal: 1, apiImporUsers: 1, apiUploadGambar: 1, apiUploadLogo: 1, apiHasil: 1, apiBootstrap: 1 };
 const apiUrl = () => String((window.CBT_CONFIG && window.CBT_CONFIG.GAS_URL) || '').trim();
 function rpc(fn) {
@@ -1655,6 +1655,7 @@ function showLogin(msg) {
     '<div class="err-t hidden" id="lg-err" role="alert"></div>' +
     '<button class="btn btn-primary btn-lg btn-block" id="lg-btn" type="submit">Masuk</button></form>' +
     '<p class="muted small ta-c mt16">Lupa PIN? Hubungi administrator atau guru Anda.</p></div></div>';
+  if (!window.__warmed) { window.__warmed = 1; rpc('apiWarm').catch(() => { }); } /* hangatkan server & cache selagi user mengetik */
   rpc('apiPublicInfo').then(i => { Object.assign(S.cfg, { appName: i.appName, school: i.school, logo: i.logo }); store.set('brand', i); document.title = i.appName; const a = $('#lg-app'), s = $('#lg-school'); if (a) a.textContent = i.appName; if (s) s.textContent = i.school; }).catch(() => { });
   const f = $('#lg-id'); if (f && window.innerWidth > 720) f.focus();
 }

@@ -24,7 +24,7 @@ const APP = {
   CHUNK: 30000,         // ukuran potongan cache (karakter) agar < 100 KB per kunci
   ESAI_MAX: 1500,       // batas karakter jawaban esai
   ANS_TTL: 21600,       // jawaban sementara di cache: 6 jam (maksimum CacheService)
-  TTL: { Users: 600, Kelas: 1800, MataPelajaran: 1800, Soal: 600, Ujian: 300, Hasil: 600, AppConfig: 1800, RiwayatImpor: 600 }
+  TTL: { Users: 1800, Kelas: 3600, MataPelajaran: 3600, Soal: 1800, Ujian: 900, Hasil: 900, AppConfig: 3600, RiwayatImpor: 1800 }
 };
 
 /** Skema tabel: kolom pertama SELALU id. */
@@ -55,7 +55,7 @@ const ROLES = ['admin', 'guru', 'siswa', 'kepsek'];
  * Autentikasi tetap memakai token sesi aplikasi (argumen pertama tiap endpoint).
  * ============================================================================ */
 const API_ROUTES_ = {
-  apiBootstrap: apiBootstrap, apiCatatImpor: apiCatatImpor, apiCatatPelanggaran: apiCatatPelanggaran, apiClearRiwayat: apiClearRiwayat,
+  apiBootstrap: apiBootstrap, apiWarm: apiWarm, apiCatatImpor: apiCatatImpor, apiCatatPelanggaran: apiCatatPelanggaran, apiClearRiwayat: apiClearRiwayat,
   apiDelete: apiDelete, apiDetailHasil: apiDetailHasil, apiExportSoalUjian: apiExportSoalUjian, apiGenerateToken: apiGenerateToken,
   apiHapusDataContoh: apiHapusDataContoh, apiHasil: apiHasil, apiImporSoal: apiImporSoal, apiImporUsers: apiImporUsers, apiLogin: apiLogin,
   apiMonitor: apiMonitor, apiSnap: apiSnap, apiLive: apiLive, apiMulaiUjian: apiMulaiUjian, apiNilaiEsai: apiNilaiEsai, apiJawabanPG: apiJawabanPG, apiPesertaAksi: apiPesertaAksi, apiPublicInfo: apiPublicInfo, apiPulse: apiPulse,
@@ -481,6 +481,26 @@ function scopedUjianById_(u, id) {
   return uj;
 }
 
+/* ============================ TURBO: HANGATKAN CACHE ====================== */
+/** Isi cache tabel yang dipakai login/boot. Dipanggil dari halaman login (saat dibuka) dan pemicu berkala. */
+function warmCache_(force) {
+  const cache = CacheService.getScriptCache();
+  if (!force && cache.get('warm_flag')) return 'lewati';
+  cache.put('warm_flag', '1', 45);
+  ['AppConfig', 'Users', 'Kelas', 'MataPelajaran', 'Ujian', 'Soal', 'Hasil', 'RiwayatImpor'].forEach(function (t) {
+    try { if (force) readTable_(t, true); else readTable_(t); } catch (e) { Logger.log('warm ' + t + ': ' + e.message); }
+  });
+  return 'ok';
+}
+function apiWarm() { return run_(function () { return warmCache_(false); }); }
+/** Pemicu berkala (jalankan setupWarmTrigger sekali dari editor Apps Script). */
+function pemicuHangat() { warmCache_(true); }
+function setupWarmTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'pemicuHangat') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('pemicuHangat').timeBased().everyMinutes(5).create();
+  return 'Pemicu hangat 5 menit aktif.';
+}
+
 /* ============================ BOOTSTRAP (1 PANGGILAN) ===================== */
 
 /** Satu panggilan komposit: seluruh data awal sesuai peran → UI bisa dirender sekali & instan. */
@@ -549,9 +569,10 @@ function studentPack_(u) {
   const gmap = geoMap_();
   const ujMap = {};
   ujian.forEach(function (x) { ujMap[x.id] = x; });
-  const peserta = readPeserta_(null).filter(function (p) { return p.siswaId === u.id && ujMap[p.ujianId]; })
-    .map(function (p) { return { ujianId: p.ujianId, status: p.status, waktuMulai: p.waktuMulai, pelanggaran: p.pelanggaran }; });
-  const hasil = readTable_('Hasil').filter(function (h) { return h.siswaId === u.id && ujMap[h.ujianId]; })
+  /* Turbo: ambil hanya baris milik siswa ini (tanpa jawabanJson), bukan seluruh tabel peserta/hasil sekolah. */
+  const peserta = readWhere_('Peserta_Ujian', { siswaId: u.id }, { cols: ['ujianId', 'siswaId', 'status', 'waktuMulai', 'pelanggaran'] }).filter(function (p) { return ujMap[p.ujianId]; })
+    .map(function (p) { return { ujianId: p.ujianId, status: p.status, waktuMulai: p.waktuMulai, pelanggaran: Number(p.pelanggaran) || 0 }; });
+  const hasil = readWhere_('Hasil', { siswaId: u.id }).filter(function (h) { return ujMap[h.ujianId]; })
     .map(function (h) { return hasilView_(ujMap[h.ujianId], h); });
   const pack = {
     ujian: ujian.map(function (x) {
