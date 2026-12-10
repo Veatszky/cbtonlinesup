@@ -489,3 +489,38 @@ input.rb:checked::after{content:"";width:7px;height:7px;border-radius:50%;backgr
 .opt.hp-wrong .rich,.opt.hp-wrong .rich *{color:#111!important}
 .opt.hp-wrong .let{background:#fff!important;color:#111!important}
 .opt.hp-wrong .small{color:#b91c1c!important;font-weight:700}
+
+/* ===== Perbaikan tampilan HP (anti-geser samping) ===== */
+html,body{max-width:100%;overflow-x:hidden}
+.content,#view,.main{min-width:0;max-width:100%}
+.g-6535,.g-7030,.x-grid{grid-template-columns:minmax(0,1fr)}
+@media (min-width:1181px){.g-6535{grid-template-columns:minmax(0,1.85fr) minmax(0,1fr)}.g-7030{grid-template-columns:minmax(0,2.3fr) minmax(0,1fr)}}
+.grid>*,.mon-head>*{min-width:0}
+@media (max-width:720px){
+  .app{padding:8px}
+  .topbar{gap:8px}.top-actions{gap:6px}.icon-btn{width:38px;height:38px}
+  .greet b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .content{padding:14px 12px}
+  .mon-head{flex-direction:column;align-items:stretch;gap:12px}
+  .mon-head>.col{align-items:stretch!important;width:100%}
+  .mon-head .countdown{width:100%;justify-content:center;padding:10px 14px}
+  .mon-head .countdown b{font-size:24px}
+  .mon-head .row.g8{flex-wrap:wrap}
+  .mon-head .btn-sm{flex:1 1 auto;justify-content:center}
+  .token-box{flex-wrap:wrap;max-width:100%}
+  .filters{padding:10px}
+  .filters .grow{min-width:100%;flex:1 1 100%}
+  .filters .select{flex:1 1 calc(50% - 5px);width:auto!important;min-width:0}
+  .page-head{flex-direction:column;align-items:stretch}
+  .page-head .btn{width:100%}
+  .tbl-wrap{margin-left:-2px;margin-right:-2px;-webkit-overflow-scrolling:touch}
+  .tbl th,.tbl td{padding:10px 10px}
+  .tabs{margin-left:-2px;margin-right:-2px}
+  .modal{max-width:calc(100vw - 16px)}
+  .float-bar>div{width:100%;justify-content:center}
+}
+@media (max-width:720px){
+  #mon-stats,.g4:has(>.stat){grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px}
+  #mon-stats .stat,.g4>.stat{padding:12px}
+  #mon-stats .stat-val,.g4>.stat .stat-val{font-size:22px}
+}
