@@ -524,3 +524,19 @@ html,body{max-width:100%;overflow-x:hidden}
   #mon-stats .stat,.g4>.stat{padding:12px}
   #mon-stats .stat-val,.g4>.stat .stat-val{font-size:22px}
 }
+
+/* ===== Soal dengan wacana: tampilan terbagi dua (kiri wacana, kanan pertanyaan) ===== */
+.q-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start;margin-top:6px}
+.q-left,.q-right{min-width:0;border:1px solid var(--border);border-radius:14px;padding:16px;background:var(--surface);max-height:calc(100vh - 330px);min-height:260px;overflow:auto;-webkit-overflow-scrolling:touch}
+.q-left{background:var(--surface2,var(--surface));border-style:dashed}
+.q-left .q-wac{line-height:1.7}
+.q-left .q-img{margin-top:14px}
+.q-left img,.q-right img{max-width:100%;height:auto}
+.q-right .q-text{margin-top:0}
+.q-left .tbl-q,.q-left table,.q-right table{max-width:100%}
+@media (max-width:900px){
+  .q-split{grid-template-columns:minmax(0,1fr);gap:12px}
+  .q-left,.q-right{max-height:none;min-height:0;overflow:visible}
+  .q-left{max-height:42vh;overflow:auto}
+}
+.modal .q-left,.modal .q-right{max-height:48vh}

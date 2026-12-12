@@ -822,7 +822,7 @@ function normSoal_(u, rec, id) {
   if (!mapelId || !readTable_('MataPelajaran').some(function (m) { return m.id === mapelId; })) throw new Error('Pilih mata pelajaran yang valid.');
   if (!canAccessMapel_(u, mapelId)) throw new Error('Anda belum ditugaskan pada mata pelajaran ini. Hubungi administrator.');
   const jenis = rec.jenis === 'ESAI' ? 'ESAI' : 'PG';
-  const teks = str_(rec.teks, 6000);
+  const teks = str_(rec.teks, 20000);
   const gambar = str_(rec.gambar, 500);
   if (!teks && !gambar) throw new Error('Isi soal wajib diisi (teks atau gambar).');
   if (gambar && !/^https:\/\//i.test(gambar)) throw new Error('URL gambar harus diawali https://');

@@ -548,7 +548,20 @@ function richInline(text) {
   return out;
 }
 // Teks polos untuk pratinjau ringkas (hapus penanda rumus/gambar)
-const plainText = t => (QT.hasTable(t) ? QT.split(t).map(b => b.t === 'tbl' ? ' [tabel] ' : b.v).join(' ') : String(t || '')).replace(/!\[[^\]]*\]\([^)]*\)/g, '[gambar]').replace(/\$\$?([^$]+)\$\$?/g, (a, b) => b.replace(/\\[a-zA-Z]+/g, ' ').replace(/[{}]/g, '')).replace(/\*\*/g, '').replace(/\*([^\s*](?:[^*\n]*[^\s*])?)\*/g, '$1');
+const plainText0 = t => (QT.hasTable(t) ? QT.split(t).map(b => b.t === 'tbl' ? ' [tabel] ' : b.v).join(' ') : String(t || '')).replace(/!\[[^\]]*\]\([^)]*\)/g, '[gambar]').replace(/\$\$?([^$]+)\$\$?/g, (a, b) => b.replace(/\\[a-zA-Z]+/g, ' ').replace(/[{}]/g, '')).replace(/\*\*/g, '').replace(/\*([^\s*](?:[^*\n]*[^\s*])?)\*/g, '$1');
+/* ---- Wacana (bahan bacaan): disimpan di kolom teks dengan penanda, tanpa mengubah skema database ---- */
+const WAC_MARK = '[[PERTANYAAN]]';
+const wacSplit = t => { t = String(t || ''); const i = t.indexOf(WAC_MARK); return i < 0 ? { w: '', q: t } : { w: t.slice(0, i).trim(), q: t.slice(i + WAC_MARK.length).trim() }; };
+const wacJoin = (w, q) => String(w || '').trim() ? String(w).trim() + '\n\n' + WAC_MARK + '\n\n' + String(q || '').trim() : String(q || '').trim();
+const flatTeks = t => { const p = wacSplit(t); return p.w ? p.w + '\n\n' + p.q : p.q; };
+const plainText = t => plainText0(flatTeks(t));
+/** Susun isi soal: tanpa wacana = satu kolom; dengan wacana = dua kolom (kiri: wacana + gambar, kanan: pertanyaan + jawaban). */
+function qBody(s, inner, alt) {
+  const sp = wacSplit(s.teks), empty = '<span class="muted">(isi soal kosong)</span>';
+  const img = s.gambar ? '<div class="q-img"><img class="q-pic" src="' + esc(s.gambar) + '" alt="' + (alt || 'Gambar pendukung soal') + '" referrerpolicy="no-referrer" loading="eager"></div>' : '';
+  if (!sp.w) return '<div class="q-text rich">' + (rich(sp.q) || empty) + '</div>' + img + inner;
+  return '<div class="q-split"><div class="q-left" tabindex="0" aria-label="Wacana"><div class="q-wac rich">' + rich(sp.w) + '</div>' + img + '</div><div class="q-right"><div class="q-text rich">' + (rich(sp.q) || empty) + '</div>' + inner + '</div></div>';
+}
 document.addEventListener('error', e => {
   const t = e.target;
   if (t && t.tagName === 'IMG' && (t.classList.contains('rich-img') || t.classList.contains('q-pic'))) {
@@ -1210,8 +1223,10 @@ DX.build = (d, pics, opt) => {
     pg.forEach(s => {
       no++;
       const gb = DX.imgId(s.gambar);
-      qBlocks(T(no + '.\t'), s.teks, { keep: 1, after: gb ? 40 : 60 }).forEach(x => body.push(x));
-      if (gb) body.push(P(IMG(gb, 380, 260), { left: 454, jc: 'left', keep: 1, after: 60 }));
+      const sp = wacSplit(s.teks);
+      if (sp.w) { qBlocks(T('\t'), sp.w, { keep: 1, after: 60 }).forEach(x => body.push(x)); if (gb) body.push(P(IMG(gb, 380, 260), { left: 454, jc: 'left', keep: 1, after: 60 })); }
+      qBlocks(T(no + '.\t'), sp.q, { keep: 1, after: gb && !sp.w ? 40 : 60 }).forEach(x => body.push(x));
+      if (gb && !sp.w) body.push(P(IMG(gb, 380, 260), { left: 454, jc: 'left', keep: 1, after: 60 }));
       const os = optLetters.filter(L => String(s['opsi' + L] || '').trim() !== '');
       os.forEach((L, i) => qBlocks(T(L + '.\t'), s['opsi' + L], { left: 908, inline: true, keep: i < os.length - 1, after: i === os.length - 1 ? 140 : 30 }).forEach(x => body.push(x)));
     });
@@ -1223,8 +1238,10 @@ DX.build = (d, pics, opt) => {
     es.forEach(s => {
       n2++; no++;
       const gb = DX.imgId(s.gambar);
-      qBlocks(T(n2 + '.\t'), s.teks, { keep: !!gb, after: 140, suffix: T('  (skor ' + s.bobot + ')', { i: 1 }) }).forEach(x => body.push(x));
-      if (gb) body.push(P(IMG(gb, 380, 260), { left: 454, after: 140 }));
+      const sp = wacSplit(s.teks);
+      if (sp.w) { qBlocks(T('\t'), sp.w, { keep: 1, after: 60 }).forEach(x => body.push(x)); if (gb) body.push(P(IMG(gb, 380, 260), { left: 454, keep: 1, after: 60 })); }
+      qBlocks(T(n2 + '.\t'), sp.q, { keep: !!gb && !sp.w, after: 140, suffix: T('  (skor ' + s.bobot + ')', { i: 1 }) }).forEach(x => body.push(x));
+      if (gb && !sp.w) body.push(P(IMG(gb, 380, 260), { left: 454, after: 140 }));
     });
   }
   if (opt.kunci) {
@@ -2024,7 +2041,7 @@ function ufSoalList() {
   const rows = ufFiltered(), sel = new Set(f.soalIds), per = 20, pages = Math.max(1, Math.ceil(rows.length / per)); f.page = clamp(f.page, 1, pages);
   const sl = rows.slice((f.page - 1) * per, f.page * per);
   $('#uf-cnt').textContent = f.soalIds.length + ' soal dipilih'; $('#uf-bobot').textContent = 'Bobot ' + fNum(sum(f.soalIds.map(i => (soalById(i) || {}).bobot))) + ' poin';
-  host.innerHTML = rows.length ? '<div class="tbl-wrap"><table class="tbl" style="min-width:560px"><thead><tr><th class="w-chk"></th><th>Soal</th><th>Jenis</th><th>Kategori</th><th>Bobot</th></tr></thead><tbody>' + sl.map(s => '<tr class="' + (sel.has(s.id) ? 'sel' : '') + '" style="cursor:pointer" data-a="ufTog" data-id="' + s.id + '"><td class="w-chk"><input type="checkbox" class="cb" tabindex="-1" aria-label="Pilih soal"' + (sel.has(s.id) ? ' checked' : '') + '></td><td><div class="rich" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-width:560px">' + rich(s.teks) + '</div></td><td>' + (s.jenis === 'PG' ? 'Pilihan Ganda' : 'Esai') + '</td><td>' + (s.kategori ? '<span class="tag">' + esc(s.kategori) + '</span>' : '–') + '</td><td>' + s.bobot + '</td></tr>').join('') + '</tbody></table></div><div class="tbl-foot"><span>' + rows.length + ' soal tersedia</span><div class="pager">' + pagerHtml('uf', f.page, pages) + '</div></div>'
+  host.innerHTML = rows.length ? '<div class="tbl-wrap"><table class="tbl" style="min-width:560px"><thead><tr><th class="w-chk"></th><th>Soal</th><th>Jenis</th><th>Kategori</th><th>Bobot</th></tr></thead><tbody>' + sl.map(s => '<tr class="' + (sel.has(s.id) ? 'sel' : '') + '" style="cursor:pointer" data-a="ufTog" data-id="' + s.id + '"><td class="w-chk"><input type="checkbox" class="cb" tabindex="-1" aria-label="Pilih soal"' + (sel.has(s.id) ? ' checked' : '') + '></td><td><div class="rich" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-width:560px">' + rich(flatTeks(s.teks)) + '</div></td><td>' + (s.jenis === 'PG' ? 'Pilihan Ganda' : 'Esai') + '</td><td>' + (s.kategori ? '<span class="tag">' + esc(s.kategori) + '</span>' : '–') + '</td><td>' + s.bobot + '</td></tr>').join('') + '</tbody></table></div><div class="tbl-foot"><span>' + rows.length + ' soal tersedia</span><div class="pager">' + pagerHtml('uf', f.page, pages) + '</div></div>'
     : emptyState({ icon: 'book', title: 'Tidak ada soal untuk mapel ini', msg: 'Tambahkan soal di Bank Soal terlebih dahulu.', btn: { t: 'Ke Bank Soal', a: 'ufToBank' } });
   upgradeMath(host);
 }
@@ -2247,8 +2264,7 @@ function pvHtml() {
   return '<div class="row between wrap g8" style="margin-bottom:12px"><span class="muted small">Tampilan seperti di layar siswa — ' + n + ' soal</span><label class="chk" style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" data-ch="pvKey"' + (PV.key ? ' checked' : '') + '> Tampilkan kunci jawaban</label></div>' +
     '<div class="qnav-row row wrap g8" style="margin-bottom:14px">' + nav + '</div>' +
     '<section class="qcard"><div class="q-meta"><span class="q-no">Soal No. ' + (PV.i + 1) + ' dari ' + n + '</span><span class="muted small">' + (pg ? 'Pilihan Ganda Tunggal' : 'Esai / Uraian') + '</span><span class="tag peach" style="margin-left:auto">' + ic('star', 's14') + 'Bobot ' + (q.bobot || 1) + '</span></div>' +
-    '<div class="q-text rich">' + (rich(q.teks) || '<span class="muted">(isi soal kosong)</span>') + '</div>' + (q.gambar ? '<div class="q-img"><img class="q-pic" src="' + esc(q.gambar) + '" alt="Gambar soal" referrerpolicy="no-referrer"></div>' : '') +
-    (pg ? '<div class="opts">' + LETTERS.filter(L => q['opsi' + L]).map(L => '<div class="opt' + (PV.key && q.kunci === L ? ' sel' : '') + '" style="cursor:default"><span class="let">' + L + '</span><div class="grow rich">' + rich(q['opsi' + L]) + '</div>' + (PV.key && q.kunci === L ? ic('checkc', 's24 okc') : '') + '</div>').join('') + '</div>' : '<textarea class="textarea" disabled rows="5" placeholder="Siswa mengetik jawaban esai di sini…"></textarea>') + keyBox + '</section>';
+    qBody(q, (pg ? '<div class="opts">' + LETTERS.filter(L => q['opsi' + L]).map(L => '<div class="opt' + (PV.key && q.kunci === L ? ' sel' : '') + '" style="cursor:default"><span class="let">' + L + '</span><div class="grow rich">' + rich(q['opsi' + L]) + '</div>' + (PV.key && q.kunci === L ? ic('checkc', 's24 okc') : '') + '</div>').join('') + '</div>' : '<textarea class="textarea" disabled rows="5" placeholder="Siswa mengetik jawaban esai di sini…"></textarea>'), 'Gambar soal') + keyBox + '</section>';
 }
 function pvPaint() {
   const h = topModal(); if (!h || !PV.list.length) return;
@@ -2348,7 +2364,7 @@ ROUTES.soal = {
         { h: 'Preview Soal &amp; Konten', cls: 'qprev', c: r => {
           const flags = []; if (/\$/.test(r.teks + LETTERS.map(L => r['opsi' + L]).join(''))) flags.push('<span class="tag">' + ic('sigma', 's14') + 'LaTeX Formula</span>'); if (r.gambar || /!\[/.test(r.teks)) flags.push('<span class="tag info">' + ic('image', 's14') + 'Bergambar</span>'); if (r.jenis === 'ESAI') flags.push('<span class="tag peach">Manual Grade</span>');
           const opts = r.jenis === 'PG' ? '<div class="row wrap g8">' + LETTERS.filter(L => r['opsi' + L]).map(L => '<span class="opt-chip' + (r.kunci === L ? ' key' : '') + '">' + (r.kunci === L ? ic('check', 's14') : '') + '<b>' + L + '.</b><span class="rich">' + rich(r['opsi' + L]) + '</span>' + (r.kunci === L ? ' (Kunci)' : '') + '</span>').join('') + '</div>' : '<div><span class="opt-chip">Pedoman: ' + (r.kunci ? '<span class="rich">' + rich(String(r.kunci).slice(0, 300)) + '</span>' : 'belum diisi') + '</span></div>';
-          return '<div class="row g8 wrap">' + flags.join('') + '<span class="id-code">ID #' + esc(r.id.slice(0, 8).toUpperCase()) + '</span></div><div class="qt rich">' + rich(r.teks) + '</div>' + (r.gambar ? '<img class="qthumb" src="' + esc(r.gambar) + '" alt="Gambar soal" loading="lazy" referrerpolicy="no-referrer">' : '') + opts;
+          return '<div class="row g8 wrap">' + flags.join('') + '<span class="id-code">ID #' + esc(r.id.slice(0, 8).toUpperCase()) + '</span></div><div class="qt rich">' + rich(flatTeks(r.teks)) + '</div>' + (r.gambar ? '<img class="qthumb" src="' + esc(r.gambar) + '" alt="Gambar soal" loading="lazy" referrerpolicy="no-referrer">' : '') + opts;
         } },
         { h: 'Mapel', c: r => '<span class="pill p-pri"><i class="dot"></i>' + esc(mapelName(r.mapelId)) + '</span>' + (r.kategori ? '<div class="muted xs" style="margin-top:4px">' + esc(r.kategori) + '</div>' : '') + '<div style="margin-top:4px">' + (csv(r.kelas).length ? kelasTags(r.kelas) : '<span class="muted xs">Semua kelas</span>') + '</div>' },
         { h: 'Jenis', c: r => jenisPill(r.jenis) + '<div class="muted xs" style="margin-top:4px">Bobot ' + r.bobot + '</div>' },
@@ -2379,8 +2395,7 @@ ACT.bulkDelSoal = async () => {
 function soalPreviewHtml(s) {
   const pg = s.jenis === 'PG';
   return '<div class="q-meta"><span class="q-no">' + (pg ? 'Pilihan Ganda' : 'Esai') + '</span><span class="muted small">' + esc(mapelName(s.mapelId)) + (s.kategori ? ' · ' + esc(s.kategori) : '') + '</span><span class="tag peach" style="margin-left:auto">' + ic('star', 's14') + 'Bobot ' + (s.bobot || 1) + '</span></div>' +
-    '<div class="q-text rich">' + (rich(s.teks) || '<span class="muted">(isi soal kosong)</span>') + '</div>' + (s.gambar ? '<div class="q-img"><img class="q-pic" src="' + esc(s.gambar) + '" alt="Gambar soal" referrerpolicy="no-referrer"></div>' : '') +
-    (pg ? '<div class="opts">' + LETTERS.filter(L => s['opsi' + L]).map(L => '<div class="opt' + (s.kunci === L ? ' sel' : '') + '" style="cursor:default"><span class="let">' + L + '</span><div class="grow rich">' + rich(s['opsi' + L]) + '</div>' + (s.kunci === L ? ic('checkc', 's24 okc') : '') + '</div>').join('') + '</div>' : '<textarea class="textarea" disabled placeholder="Siswa mengetik jawaban esai di sini…"></textarea>' + (s.kunci ? '<div class="callout ok mt12">' + ic('checkc') + '<div><b>Pedoman penilaian</b><div class="rich">' + rich(s.kunci) + '</div>' + '</div></div>' : ''));
+    qBody(s, (pg ? '<div class="opts">' + LETTERS.filter(L => s['opsi' + L]).map(L => '<div class="opt' + (s.kunci === L ? ' sel' : '') + '" style="cursor:default"><span class="let">' + L + '</span><div class="grow rich">' + rich(s['opsi' + L]) + '</div>' + (s.kunci === L ? ic('checkc', 's24 okc') : '') + '</div>').join('') + '</div>' : '<textarea class="textarea" disabled placeholder="Siswa mengetik jawaban esai di sini…"></textarea>' + (s.kunci ? '<div class="callout ok mt12">' + ic('checkc') + '<div><b>Pedoman penilaian</b><div class="rich">' + rich(s.kunci) + '</div>' + '</div></div>' : '')), 'Gambar soal');
 }
 ACT.prevSoal = el => { const s = soalById(el.dataset.id); if (!s) return; openModal({ title: 'Pratinjau Soal', sub: '#' + s.id.slice(0, 8).toUpperCase(), size: 'lg', icon: 'eye', body: soalPreviewHtml(s), foot: '<button class="btn btn-outline" data-a="mClose">Tutup</button><button class="btn btn-primary" data-a="editSoal" data-id="' + s.id + '">' + ic('pencil', 's16') + 'Ubah Soal</button>', onOpen: () => upgradeMath() }); };
 
@@ -2396,8 +2411,8 @@ function sfKelasHtml(f) {
   return al.map(k => '<label class="chip ' + (f.kelas.indexOf(k) >= 0 ? 'on' : '') + '"><input type="checkbox" class="sr" data-ch="sfKelas" value="' + esc(k) + '"' + (f.kelas.indexOf(k) >= 0 ? ' checked' : '') + '>' + esc(k) + '</label>').join('') + (al.length ? '' : '<span class="muted">Belum ada kelas yang Anda ajar. Hubungi administrator.</span>');
 }
 function sfDraft(s) {
-  return s ? { id: s.id, kelas: csv(s.kelas), mapelId: s.mapelId, jenis: s.jenis, kategori: s.kategori, bobot: s.bobot, teks: s.teks, gambar: s.gambar, kunci: s.kunci, opsiA: s.opsiA, opsiB: s.opsiB, opsiC: s.opsiC, opsiD: s.opsiD, opsiE: s.opsiE }
-    : { id: '', kelas: UI.soal && UI.soal.kelas ? [UI.soal.kelas] : [], mapelId: UI.soal && UI.soal.mapel ? UI.soal.mapel : (S.guruMapel.length && can('guru') ? S.guruMapel[0] : (S.mapel[0] ? S.mapel[0].id : '')), jenis: 'PG', kategori: '', bobot: 1, teks: '', gambar: '', kunci: 'A', opsiA: '', opsiB: '', opsiC: '', opsiD: '', opsiE: '' };
+  return s ? { id: s.id, kelas: csv(s.kelas), mapelId: s.mapelId, jenis: s.jenis, kategori: s.kategori, bobot: s.bobot, teks: wacSplit(s.teks).q, wac: wacSplit(s.teks).w, gambar: s.gambar, kunci: s.kunci, opsiA: s.opsiA, opsiB: s.opsiB, opsiC: s.opsiC, opsiD: s.opsiD, opsiE: s.opsiE }
+    : { id: '', kelas: UI.soal && UI.soal.kelas ? [UI.soal.kelas] : [], mapelId: UI.soal && UI.soal.mapel ? UI.soal.mapel : (S.guruMapel.length && can('guru') ? S.guruMapel[0] : (S.mapel[0] ? S.mapel[0].id : '')), jenis: 'PG', kategori: '', bobot: 1, teks: '', wac: '', gambar: '', kunci: 'A', opsiA: '', opsiB: '', opsiC: '', opsiD: '', opsiE: '' };
 }
 ROUTES['soal-form'] = {
   nav: 'soal', noSoft: true, roles: ['admin', 'guru'],
@@ -2413,8 +2428,9 @@ ROUTES['soal-form'] = {
       '<div class="field"><label class="label" for="sf-bobot">Bobot nilai</label><input class="input" id="sf-bobot" name="bobot" type="number" min="0.5" max="100" step="0.5" data-in="sfF" data-f="bobot" value="' + esc(f.bobot) + '"></div></div>' +
       '<div class="field"><span class="label">Jenis soal</span><div class="seg" role="group" aria-label="Jenis soal"><button type="button" data-a="sfJenis" data-j="PG" class="' + (f.jenis === 'PG' ? 'on' : '') + '">Pilihan Ganda</button><button type="button" data-a="sfJenis" data-j="ESAI" class="' + (f.jenis === 'ESAI' ? 'on' : '') + '">Esai (dinilai guru)</button></div></div>' +
       '<div class="panel"><div class="row between wrap"><b>Toolbar rumus</b><span class="muted xs">Klik untuk menyisipkan ke kolom yang sedang aktif</span></div><div class="chips mt8" id="sf-tools">' + TOOLS.map((t, i) => '<button type="button" class="chip" data-a="sfTool" data-i="' + i + '" title="' + esc(t[1]) + '" aria-label="' + esc(t[1]) + '" style="min-width:40px;justify-content:center">' + (t[0] === 'I' ? '<i>I</i>' : t[0] === 'B' ? '<b>B</b>' : esc(t[0])) + '</button>').join('') + '<button type="button" class="chip" data-a="sfImg" title="Sisipkan gambar dari URL">' + ic('image', 's14') + 'Gambar</button><button type="button" class="chip" data-a="sfTable" title="Sisipkan atau ubah tabel pada isi soal / pedoman">' + ic('grid', 's14') + 'Tabel</button></div></div>' +
-      '<div class="field"><label class="label" for="sf-teks">Isi soal <span class="req">*</span></label><textarea class="textarea" id="sf-teks" name="teks" data-in="sfF" data-f="teks" rows="5" maxlength="6000" placeholder="Tulis soal. Rumus diapit tanda $…$ , contoh: $x^{2}-3x+2=0$">' + esc(f.teks) + '</textarea><div class="hint">Gunakan <code>*miring*</code> (tombol <i>I</i> / Ctrl+I) untuk cetak miring, <code>**tebal**</code> untuk cetak tebal, <code>$…$</code> untuk rumus sebaris, <code>$$…$$</code> untuk rumus tengah, <code>![keterangan](https://…)</code> untuk gambar, tombol <b>Tabel</b> untuk tabel (baris <code>| a | b |</code>). Tabel juga bisa dipakai di pedoman esai dan di setiap opsi A–E (tombol Tabel di samping opsi).</div></div>' +
-      '<div class="field"><label class="label" for="sf-gambar">Gambar pendukung (opsional)</label><div class="row g8 wrap"><input class="input grow" id="sf-gambar" name="gambar" data-in="sfF" data-f="gambar" value="' + esc(f.gambar) + '" placeholder="https://… atau unggah dari perangkat" style="min-width:200px"><label class="btn btn-outline" style="cursor:pointer">' + ic('upload', 's16') + 'Unggah<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" data-ch="sfUpload" class="sr"></label></div><div class="hint" id="sf-up">PNG/JPG/WEBP, maks. ±3 MB. Disimpan di Google Drive.</div></div>' +
+      '<div class="field"><label class="label" for="sf-wac">Wacana / bahan bacaan <span class="muted">(opsional)</span></label><textarea class="textarea" id="sf-wac" name="wac" data-in="sfF" data-f="wac" rows="5" maxlength="12000" placeholder="Isi bila soal memiliki bacaan, tabel, atau data. Kosongkan untuk soal biasa.">' + esc(f.wac || '') + '</textarea><div class="hint">Jika diisi, layar siswa terbagi dua: <b>kiri</b> wacana + gambar, <b>kanan</b> pertanyaan &amp; pilihan jawaban. Jika kosong, soal tampil satu halaman penuh. Rumus, gambar, dan tabel boleh dipakai di sini.</div></div>' +
+      '<div class="field"><label class="label" for="sf-teks">Pertanyaan <span class="req">*</span></label><textarea class="textarea" id="sf-teks" name="teks" data-in="sfF" data-f="teks" rows="5" maxlength="8000" placeholder="Tulis soal. Rumus diapit tanda $…$ , contoh: $x^{2}-3x+2=0$">' + esc(f.teks) + '</textarea><div class="hint">Gunakan <code>*miring*</code> (tombol <i>I</i> / Ctrl+I) untuk cetak miring, <code>**tebal**</code> untuk cetak tebal, <code>$…$</code> untuk rumus sebaris, <code>$$…$$</code> untuk rumus tengah, <code>![keterangan](https://…)</code> untuk gambar, tombol <b>Tabel</b> untuk tabel (baris <code>| a | b |</code>). Tabel juga bisa dipakai di pedoman esai dan di setiap opsi A–E (tombol Tabel di samping opsi).</div></div>' +
+      '<div class="field"><label class="label" for="sf-gambar">Gambar pendukung (opsional)</label><div class="row g8 wrap"><input class="input grow" id="sf-gambar" name="gambar" data-in="sfF" data-f="gambar" value="' + esc(f.gambar) + '" placeholder="https://… atau unggah dari perangkat" style="min-width:200px"><label class="btn btn-outline" style="cursor:pointer">' + ic('upload', 's16') + 'Unggah<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" data-ch="sfUpload" class="sr"></label></div><div class="hint" id="sf-up">PNG/JPG/WEBP, maks. ±3 MB. Disimpan di Google Drive. Bila soal memakai wacana, gambar tampil di sisi kiri bersama wacana.</div></div>' +
       '<div id="sf-opts"></div>' +
       '<div class="sticky-bar"><button type="button" class="btn btn-outline" data-a="sfCancel">Batal</button><div class="row g8"><button type="button" class="btn btn-soft" data-a="sfSave" data-more="1">Simpan &amp; Tambah Lagi</button><button class="btn btn-primary" type="submit" id="sf-save">' + ic('check', 's16') + 'Simpan Soal</button></div></div></div>' +
       '<div><div class="card card-p" style="position:sticky;top:16px"><div class="row between"><h3>Pratinjau Siswa</h3><span class="pill p-pri">Langsung</span></div><div class="mt12" id="sf-prev"></div></div></div></div></form>';
@@ -2429,7 +2445,7 @@ function sfOpts() {
     : '<div class="field"><label class="label" for="sf-kunci">Pedoman penilaian (hanya terlihat guru)</label><textarea class="textarea" id="sf-kunci" name="kunciEsai" data-in="sfF" data-f="kunci" rows="3" maxlength="4000" placeholder="Kriteria jawaban benar / rubrik penilaian">' + esc(f.kunci) + '</textarea></div>';
   sfBind();
 }
-function sfPrev() { const el = $('#sf-prev'); if (!el) return; el.innerHTML = soalPreviewHtml(Object.assign({}, UI.sf)); upgradeMath(el); }
+function sfPrev() { const el = $('#sf-prev'); if (!el) return; el.innerHTML = soalPreviewHtml(Object.assign({}, UI.sf, { teks: wacJoin(UI.sf.wac, UI.sf.teks) })); upgradeMath(el); }
 const sfPrevDeb = debounce(sfPrev, 160);
 INP.sfF = el => { const f = UI.sf, k = el.dataset.f; f[k] = k === 'bobot' ? el.value : el.value; el.classList.remove('bad'); sfPrevDeb(); };
 CHG.sfKelas = el => { const f = UI.sf, v = el.value; f.kelas = el.checked ? f.kelas.concat(v) : f.kelas.filter(x => x !== v); el.parentElement.classList.toggle('on', el.checked); };
@@ -2538,7 +2554,7 @@ function sfValidate() {
   const chk = (name, msg, cond) => { setErr(root, name, cond ? '' : msg); if (!cond && !bad) bad = name; };
   chk('mapelId', 'Pilih mata pelajaran.', !!f.mapelId);
   if (!f.kelas.length) { toast('warn', 'Kelas belum dipilih', 'Pilih minimal satu kelas untuk soal ini.'); bad = bad || 'kelas'; }
-  chk('teks', 'Isi soal wajib diisi (teks atau gambar).', !!(f.teks.trim() || f.gambar.trim()));
+  chk('teks', 'Pertanyaan wajib diisi (teks atau gambar).', !!(f.teks.trim() || f.gambar.trim()));
   if (f.gambar.trim()) chk('gambar', 'URL gambar harus diawali https://', /^https:\/\//i.test(f.gambar.trim()));
   if (f.jenis === 'PG') {
     const filled = LETTERS.filter(L => String(f['opsi' + L]).trim());
@@ -2550,7 +2566,7 @@ function sfValidate() {
 }
 async function sfSubmit(more) {
   if (!sfValidate()) return;
-  const f = UI.sf, rec = { id: f.id || uid(), kelas: f.kelas.slice(), mapelId: f.mapelId, jenis: f.jenis, kategori: f.kategori.trim(), teks: f.teks.trim(), gambar: f.gambar.trim(), bobot: Number(f.bobot) || 1, kunci: f.jenis === 'PG' ? f.kunci : f.kunci.trim() };
+  const f = UI.sf, rec = { id: f.id || uid(), kelas: f.kelas.slice(), mapelId: f.mapelId, jenis: f.jenis, kategori: f.kategori.trim(), teks: wacJoin(f.wac, f.teks), gambar: f.gambar.trim(), bobot: Number(f.bobot) || 1, kunci: f.jenis === 'PG' ? f.kunci : f.kunci.trim() };
   LETTERS.forEach(L => rec['opsi' + L] = f.jenis === 'PG' ? String(f['opsi' + L]).trim() : '');
   const isNew = !f.id, nowIso = new Date().toISOString();
   const btn = $('#sf-save'); btn.disabled = true;
@@ -2935,8 +2951,7 @@ function hpHtml() {
   return '<div class="row wrap g8" style="margin-bottom:10px"><span class="pill p-ok">Benar ' + d.benar + '</span><span class="pill p-err">Salah ' + d.salah + '</span><span class="pill">Kosong ' + d.kosong + '</span><label class="chk" style="display:flex;gap:8px;align-items:center;cursor:pointer;margin-left:auto"><input type="checkbox" data-ch="hpOnly"' + (HP.only ? ' checked' : '') + '> Hanya yang salah / kosong</label></div>' +
     '<div class="qnav-row row wrap g8" style="margin-bottom:6px">' + grid + '</div><div class="xs muted" style="margin-bottom:14px"><span class="hp-key hp-benar"></span> benar &nbsp; <span class="hp-key hp-salah"></span> salah &nbsp; <span class="hp-key hp-kosong"></span> kosong · nomor mengikuti urutan soal pada ujian</div>' +
     (list.length ? list.map(it => '<section class="qcard" id="hp-q' + it.no + '" style="margin-bottom:12px"><div class="q-meta"><span class="q-no">Soal No. ' + it.no + '</span><span class="pill ' + (it.status === 'benar' ? 'p-ok' : it.status === 'salah' ? 'p-err' : '') + '">' + (it.status === 'benar' ? 'Benar' : it.status === 'salah' ? 'Salah' : 'Tidak dijawab') + '</span>' + (it.ragu ? '<span class="tag peach">Ragu-ragu</span>' : '') + '<span class="muted small" style="margin-left:auto">Jawaban siswa: <b>' + esc(it.jawaban || '–') + '</b> · Kunci: <b>' + esc(it.kunci || '–') + '</b></span></div>' +
-      '<div class="q-text rich">' + (rich(it.teks) || '<span class="muted">(isi soal kosong)</span>') + '</div>' + (it.gambar ? '<div class="q-img"><img class="q-pic" src="' + esc(it.gambar) + '" alt="Gambar soal" referrerpolicy="no-referrer"></div>' : '') +
-      '<div class="opts">' + LETTERS.filter(L => it.opsi[L]).map(L => { const key = it.kunci === L, mine = it.jawaban === L; return '<div class="opt' + (key ? ' sel' : '') + (mine && !key ? ' hp-wrong' : '') + '" style="cursor:default"><span class="let">' + L + '</span><div class="grow rich">' + rich(it.opsi[L]) + '</div>' + (key ? '<span class="small" style="color:var(--ok-t);white-space:nowrap">✓ Kunci</span>' : '') + (mine ? '<span class="small" style="white-space:nowrap;color:' + (key ? 'var(--ok-t)' : '#b91c1c') + '">' + (key ? '· Dipilih siswa' : '✗ Dipilih siswa') + '</span>' : '') + '</div>'; }).join('') + '</div></section>').join('') : '<div class="callout ok">' + ic('checkc') + '<div>Semua jawaban pilihan ganda benar.</div></div>');
+      qBody(it, '<div class="opts">' + LETTERS.filter(L => it.opsi[L]).map(L => { const key = it.kunci === L, mine = it.jawaban === L; return '<div class="opt' + (key ? ' sel' : '') + (mine && !key ? ' hp-wrong' : '') + '" style="cursor:default"><span class="let">' + L + '</span><div class="grow rich">' + rich(it.opsi[L]) + '</div>' + (key ? '<span class="small" style="color:var(--ok-t);white-space:nowrap">✓ Kunci</span>' : '') + (mine ? '<span class="small" style="white-space:nowrap;color:' + (key ? 'var(--ok-t)' : '#b91c1c') + '">' + (key ? '· Dipilih siswa' : '✗ Dipilih siswa') + '</span>' : '') + '</div>'; }).join('') + '</div>', 'Gambar soal') + '</section>').join('') : '<div class="callout ok">' + ic('checkc') + '<div>Semua jawaban pilihan ganda benar.</div></div>');
 }
 ACT.hsPrev = async el => {
   const r = S.hasil.find(x => x.id === el.dataset.id); if (!r) return;
@@ -3424,9 +3439,8 @@ function examPaint() {
   if (!E || !$('#x-q')) return; const s = eq(), a = ansOf(s.id), n = E.soal.length;
   const pg = s.jenis === 'PG', ragu = a && a.r;
   $('#x-q').innerHTML = secBanner(pg) + '<div class="q-meta"><span class="q-no">Soal No. ' + (E.idx + 1) + ' dari ' + n + '</span><span class="muted small">' + (pg ? 'Pilihan Ganda Tunggal' : 'Esai / Uraian') + '</span><span class="tag peach" style="margin-left:auto">' + ic('star', 's14') + 'Bobot: ' + (s.bobot || 1) + ' Poin</span></div>' +
-    '<div class="q-text rich">' + rich(s.teks) + '</div>' + (s.gambar ? '<div class="q-img"><img class="q-pic" src="' + esc(s.gambar) + '" alt="Gambar pendukung soal" referrerpolicy="no-referrer" loading="eager"></div>' : '') +
-     (pg ? '<div class="opts' + (s.opsi.some(o => /!\[|drive\.google\.com\/thumbnail|\.(png|jpe?g|gif|webp)(\?|$)/i.test(o.t)) ? ' has-img' : '') + '" role="radiogroup" aria-label="Pilihan jawaban">' + s.opsi.map((o, i) => '<button class="opt' + (a && a.a === o.k ? ' sel' : '') + '" role="radio" aria-checked="' + (a && a.a === o.k ? 'true' : 'false') + '" data-a="xPick" data-k="' + o.k + '"><span class="let">' + 'ABCDE'[i] + '</span><span class="grow rich">' + rich(o.t) + '</span>' + ic('checkc', 's24 okc') + '</button>').join('') + '</div>'
-      : '<div class="field"><label class="label" for="x-esai">Jawaban Anda</label><textarea class="textarea" id="x-esai" data-in="xEsai" rows="9" maxlength="' + ESAI_MAX + '" placeholder="Ketik jawaban uraian di sini…" style="user-select:text;-webkit-user-select:text;font-size:16px">' + esc(a ? a.a : '') + '</textarea><div class="hint tnum" id="x-cnt">' + (a ? String(a.a).length : 0) + ' / ' + ESAI_MAX + ' karakter</div></div>') +
+    qBody(s, (pg ? '<div class="opts' + (s.opsi.some(o => /!\[|drive\.google\.com\/thumbnail|\.(png|jpe?g|gif|webp)(\?|$)/i.test(o.t)) ? ' has-img' : '') + '" role="radiogroup" aria-label="Pilihan jawaban">' + s.opsi.map((o, i) => '<button class="opt' + (a && a.a === o.k ? ' sel' : '') + '" role="radio" aria-checked="' + (a && a.a === o.k ? 'true' : 'false') + '" data-a="xPick" data-k="' + o.k + '"><span class="let">' + 'ABCDE'[i] + '</span><span class="grow rich">' + rich(o.t) + '</span>' + ic('checkc', 's24 okc') + '</button>').join('') + '</div>'
+      : '<div class="field"><label class="label" for="x-esai">Jawaban Anda</label><textarea class="textarea" id="x-esai" data-in="xEsai" rows="9" maxlength="' + ESAI_MAX + '" placeholder="Ketik jawaban uraian di sini…" style="user-select:text;-webkit-user-select:text;font-size:16px">' + esc(a ? a.a : '') + '</textarea><div class="hint tnum" id="x-cnt">' + (a ? String(a.a).length : 0) + ' / ' + ESAI_MAX + ' karakter</div></div>')) +
     '<div class="q-foot"><button class="btn btn-outline" data-a="xPrev"' + (E.idx === 0 ? ' disabled' : '') + '>' + ic('arrowl', 's16') + '<span class="hide-m">Sebelumnya</span></button><button class="btn ' + (ragu ? 'btn-warn' : 'btn-soft') + '" data-a="xRagu" style="' + (ragu ? '' : 'background:var(--peach);color:var(--peach-t)') + '" aria-pressed="' + (ragu ? 'true' : 'false') + '">' + ic('flag', 's16') + 'Ragu-ragu</button><span class="saved" id="x-saved">' + ic('checkc', 's16') + '<span>Tersimpan otomatis</span></span>' +
     (E.idx < n - 1 ? '<button class="btn btn-primary" data-a="xNext">Selanjutnya' + ic('arrowr', 's16') + '</button>' : '<button class="btn btn-primary" data-a="xFinish">Selesaikan' + ic('check', 's16') + '</button>') + '</div>';
   navPaint(); upgradeMath($('#x-q')); updateSaved(); zoomify();
